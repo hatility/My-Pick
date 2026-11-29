@@ -15,11 +15,9 @@ export function Vote() {
           <a className="top-link" href="/guide">
             가이드
           </a>
-          {v.org?.open && (
-            <a className="top-link" href="/host">
-              내 방 진행하기
-            </a>
-          )}
+          <a className="top-link" href="/host">
+            내 방 진행하기
+          </a>
         </TopBar>
         <main className="hero">
           <div className="hero-copy">

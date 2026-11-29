@@ -55,13 +55,16 @@ const MAX_PUBLIC_ROOMS = num(env.MAX_PUBLIC_ROOMS, 200, 1, 100_000)
 // 운영하는 곳의 연락처 (이용약관 · 개인정보 처리방침에 나와요). 예: 전화번호나 이메일
 const CONTACT = (env.CONTACT || '').slice(0, 100)
 const SOURCE_URL = /^https?:\/\//.test(env.SOURCE_URL || '') ? env.SOURCE_URL.slice(0, 200) : ''
+// 이용약관 · 개인정보 처리방침을 다른 곳(운영하는 곳 홈페이지)에 둘 때 그 주소. 있으면 /terms · /privacy 가 그리로 넘어가고, 없으면 예시본 안내와 함께 보여요
+const TERMS_URL = /^https?:\/\//.test(env.TERMS_URL || '') ? env.TERMS_URL.slice(0, 200) : ''
+const PRIVACY_URL = /^https?:\/\//.test(env.PRIVACY_URL || '') ? env.PRIVACY_URL.slice(0, 200) : ''
 const BACKUP_KEEP = Math.round(num(env.BACKUP_KEEP_DAYS, 7, 0, 365))
 // 마감 뒤 확인 요청을 받을 시간(분). 0 이면 받지 않아요
 const OBJECT_MS = num(env.OBJECTION_MINUTES, 10, 0, 1440) * 60_000
 const HOST_SESSION_MS = num(env.HOST_SESSION_HOURS, 24, 1, 720) * 3_600_000
 
 const BOOT = Date.now()
-const VERSION = '1.0.2'
+const VERSION = '1.0.3'
 
 // ── 저장 (SQLite) ────────────────────────────────────────
 mkdirSync(UPLOADS, { recursive: true })
@@ -71,7 +74,19 @@ mkdirSync(BACKUPS, { recursive: true })
 const DB_FILE = join(DATA, 'mypick.db')
 const PENDING = join(DATA, 'restore-pending.db')
 let restoredFrom = null
+// 되돌리기 전 파일의 ‘다음 번호’(방 · 주제 · 기록 …). 되돌린 뒤에도 번호를 이어 가서, 사라진 방 · 주제의 번호를 새것이 다시 쓰지 않게 해요
+// (기록과 각자의 기기가 기억한 결과 확인 코드가 엉뚱한 주제를 가리키지 않게. 1.0.3)
+let keepSeq = []
 if (existsSync(PENDING)) {
+  if (existsSync(DB_FILE)) {
+    try {
+      const old = new DatabaseSync(DB_FILE, { readOnly: true })
+      keepSeq = old.prepare('SELECT name, seq FROM sqlite_sequence').all()
+      old.close()
+    } catch {
+      /* 읽지 못하면 번호를 이어 가지 못할 뿐, 되돌리기는 그대로 해요 */
+    }
+  }
   if (existsSync(DB_FILE)) renameSync(DB_FILE, join(BACKUPS, `before-restore-${new Date().toISOString().replace(/[:.]/g, '-')}.db`))
   for (const ext of ['-wal', '-shm']) rmSync(DB_FILE + ext, { force: true })
   renameSync(PENDING, DB_FILE)
@@ -164,6 +179,7 @@ function tx(fn) {
 {
   const cols = new Set(all('PRAGMA table_info(rooms)').map((c) => c.name))
   for (const [col, def] of [['owner', "TEXT NOT NULL DEFAULT 'admin'"], ['host_hash', 'TEXT'], ['active_at', 'INTEGER NOT NULL DEFAULT 0'], ['cohost_hash', 'TEXT'], ['creator', 'TEXT'], ['archived', 'INTEGER NOT NULL DEFAULT 0'], ['logo', 'TEXT'], ['tone', "TEXT NOT NULL DEFAULT ''"], ['easy', 'INTEGER NOT NULL DEFAULT 0'], ['screen_mode', "TEXT NOT NULL DEFAULT 'auto'"], ['screen_notice', "TEXT NOT NULL DEFAULT ''"], ['rehearsal', 'INTEGER'], ['observer_key', 'TEXT']]) if (!cols.has(col)) db.exec(`ALTER TABLE rooms ADD COLUMN ${col} ${def}`)
+  if (!all('PRAGMA table_info(admins)').some((c) => c.name === 'own_pass')) db.exec('ALTER TABLE admins ADD COLUMN own_pass INTEGER NOT NULL DEFAULT 0') // 비밀번호를 본인이 바꿨는지 (다른 관리자가 정해 준 채로 쓰고 있으면 바꾸라고 알려요)
   if (!all('PRAGMA table_info(codes)').some((c) => c.name === 'reopen')) db.exec('ALTER TABLE codes ADD COLUMN reopen INTEGER NOT NULL DEFAULT 0') // 쓴 코드를 진행자가 한 번 더 열어 줬는지
   if (!all('PRAGMA table_info(voters)').some((c) => c.name === 'bot')) db.exec('ALTER TABLE voters ADD COLUMN bot INTEGER NOT NULL DEFAULT 0') // 리허설 방의 가짜 참여자
   // 방: rehearsal 리허설 방이면 원래 방 번호(id) · observer_key 지켜보기 주소의 열쇠   주제: shuffle 선택지 순서를 사람마다 섞기
@@ -208,7 +224,7 @@ const touch = (roomId) => run('UPDATE rooms SET active_at=? WHERE id=?', Date.no
 
 const setting = (k, d = '') => get('SELECT value FROM settings WHERE key=?', k)?.value ?? d
 const setSetting = (k, v) => run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', k, v)
-const org = () => ({ name: setting('org', ORG_NAME), logo: setting('logo') || null, open: PUBLIC_ROOMS, keepDays: KEEP_DAYS, source: SOURCE_URL, contact: CONTACT, voterDays: Math.round(VOTER_SESSION_MS / 86_400_000), backupDays: BACKUP_KEEP, objectMinutes: Math.round(OBJECT_MS / 60_000), seconds: DEFAULT_SECONDS, grace: DEFAULT_GRACE })
+const org = () => ({ name: setting('org', ORG_NAME), logo: setting('logo') || null, open: PUBLIC_ROOMS, keepDays: KEEP_DAYS, source: SOURCE_URL, contact: CONTACT, termsUrl: TERMS_URL, privacyUrl: PRIVACY_URL, voterDays: Math.round(VOTER_SESSION_MS / 86_400_000), backupDays: BACKUP_KEEP, objectMinutes: Math.round(OBJECT_MS / 60_000), seconds: DEFAULT_SECONDS, grace: DEFAULT_GRACE })
 
 // ── 지울 수 없는 기록 ─────────────────────────────────────
 // 줄마다 바로 앞 줄의 해시를 넣어 만들어서, 중간 줄을 고치거나 빼면 그 뒤가 모두 어긋나요.
@@ -1167,7 +1183,7 @@ async function api(req, res, url) {
   // ── 관리자 ──
   if (path === '/api/admin/session' && m === 'GET') {
     const a = ENABLED ? adminOf(req) : null
-    return ok({ enabled: ENABLED, authed: !!a, name: a?.name ?? null, top: !!a?.top })
+    return ok({ enabled: ENABLED, authed: !!a, name: a?.name ?? null, top: !!a?.top, ownPass: !a || a.top || !!get('SELECT own_pass FROM admins WHERE name=?', a.name)?.own_pass })
   }
 
   if (path === '/api/admin/login' && m === 'POST') {
@@ -1332,7 +1348,7 @@ async function api(req, res, url) {
       failed(`admin|${ip}`, LOCK_AFTER, LOCK_MS)
       throw new Bad(401, '지금 비밀번호가 달라요')
     }
-    run('UPDATE admins SET pass_hash=? WHERE id=?', hashPass(text(b.next, '새 비밀번호', 100, 8)), mine.id)
+    run('UPDATE admins SET pass_hash=?, own_pass=1 WHERE id=?', hashPass(text(b.next, '새 비밀번호', 100, 8)), mine.id)
     audit('관리자 비밀번호 바꿈', {})
     return ok()
   }
@@ -1951,7 +1967,15 @@ const server = createServer(async (req, res) => {
 server.headersTimeout = 15_000
 server.requestTimeout = 30_000
 
-if (restoredFrom) audit('백업으로 되돌림', { 파일: restoredFrom })
+if (restoredFrom) {
+  for (const { name, seq } of keepSeq) {
+    if (!get("SELECT 1 x FROM sqlite_master WHERE type='table' AND name=?", name)) continue
+    const now = get('SELECT seq FROM sqlite_sequence WHERE name=?', name)
+    if (!now) run('INSERT INTO sqlite_sequence(name, seq) VALUES(?, ?)', name, seq)
+    else if (now.seq < seq) run('UPDATE sqlite_sequence SET seq=? WHERE name=?', seq, name)
+  }
+  audit('백업으로 되돌림', { 파일: restoredFrom })
+}
 
 server.listen(LISTEN, () => {
   console.log(`My Pick 서버: http://localhost:${LISTEN}${API_ONLY ? ' (api 만)' : ''} · 저장 ${DATA}`)

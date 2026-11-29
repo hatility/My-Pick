@@ -46,7 +46,7 @@ export type Item = {
   /** 진행자 메모 (진행자에게만 와요) */
   memo?: string
 }
-export type Org = { name: string; logo: string | null; open?: boolean; keepDays?: number; source?: string; contact?: string; voterDays?: number; backupDays?: number; objectMinutes?: number; seconds?: number; grace?: number }
+export type Org = { name: string; logo: string | null; open?: boolean; keepDays?: number; source?: string; contact?: string; termsUrl?: string; privacyUrl?: string; voterDays?: number; backupDays?: number; objectMinutes?: number; seconds?: number; grace?: number }
 export type RoomState = {
   now: number
   org: Org

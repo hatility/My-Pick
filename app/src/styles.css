@@ -2839,3 +2839,54 @@ details > summary:focus-visible {
   padding-inline: 22px;
   font-size: 1.05rem;
 }
+
+/* 가이드 맨 위 안내 상자 (‘마감 때 본 코드와 달라요’ 알림이 떴을 때) */
+.guide-note {
+  margin: 8px 0 4px;
+  padding: 6px clamp(18px, 3vw, 28px);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--sky-ink);
+  border-radius: var(--radius);
+  background: var(--sheet);
+  line-height: 1.7;
+}
+.guide-note summary {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.guide-note[open] {
+  padding-bottom: 18px;
+}
+.guide-note > :not(summary) {
+  margin-top: 10px;
+}
+.guide-note ol {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 1.3em;
+  list-style: decimal;
+}
+.guide-note li {
+  display: list-item;
+}
+
+/* 약관 · 처리방침 맨 위의 ‘예시본’ 안내: 본문보다 먼저 눈에 들어오게 (노란 상자 + 왼쪽 굵은 줄) */
+.doc .doc-sample {
+  margin: 4px 0 20px;
+  padding: 14px 18px;
+  border-left: 4px solid var(--warn-fg);
+  border-radius: var(--r-sm);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  font-size: 0.97rem;
+  line-height: 1.65;
+}
+.doc .doc-sample strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 1.05rem;
+}

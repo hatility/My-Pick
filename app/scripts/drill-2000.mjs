@@ -5,13 +5,14 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 
 const base = process.env.DRILL_URL || 'http://localhost:8082'
-const out = '../docs/스크린샷/2000명 시험'
-mkdirSync(out, { recursive: true })
 const { ADMIN_ID = 'admin', ADMIN_PASSWORD } = process.env
 if (!ADMIN_PASSWORD) throw new Error('.env 에 ADMIN_PASSWORD 가 있어야 해요')
 const SEED = Number(process.argv[2]) || 20261127
-const TOTAL = 2000
-const PREFIX = '2000명 시험'
+// 인원은 DRILL_TOTAL 로 바꿀 수 있어요 (npm run drill:3000)
+const TOTAL = Number(process.env.DRILL_TOTAL) || 2000
+const PREFIX = `${TOTAL}명 시험`
+const out = `../docs/스크린샷/${TOTAL}명 시험`
+mkdirSync(out, { recursive: true })
 let seed = SEED
 const rnd = () => {
   seed |= 0
@@ -276,7 +277,7 @@ try {
     R.final = await st()
   }
 
-  console.log('■ 입장 (20초에 걸쳐 2000명, 100명 중 4명은 오타)')
+  console.log(`■ 입장 (20초에 걸쳐 ${TOTAL}명, 100명 중 4명은 오타)`)
   b = await chromium.launch({ channel: 'chrome' })
   const shot = async (page, name, wait = 1000, fullPage = false) => {
     await page.waitForTimeout(wait)
@@ -304,7 +305,7 @@ try {
   await arriving
   const joinSecs = Math.round((performance.now() - tJoin) / 1000)
   const joined = rooms.reduce((n, R) => n + R.people.filter((p) => p.joined).length, 0)
-  check(`2000명이 모두 들어왔어요 (${joinSecs}초 걸림)`, joined === TOTAL, `${joined}명`)
+  check(`${TOTAL}명이 모두 들어왔어요 (${joinSecs}초 걸림)`, joined === TOTAL, `${joined}명`)
   const ov = (await call(top, 'GET', '/api/admin/overview')).data
   console.log(`  실시간 연결 ${ov.server.connections} / ${ov.server.maxConnections} · 연결 자리가 없어 못 붙은 사람 ${stat.noStream}명`)
   await shot(tv, `큰 화면 - 가장 큰 방(${big.size}명) 모두 입장`, 800)
@@ -359,6 +360,12 @@ try {
 
   console.log('■ 끝난 뒤 확인')
   const items = rooms.flatMap((R) => R.items)
+  // 진짜 휴대폰이 직접 넣은 한 표: 그 방의 주제 하나가 꼭 한 표 많게 나와요. 이건 문제가 아니라 알아 둘 것으로 옮겨요
+  if (uiOk) {
+    const mine = simple.items.find((i) => i.result && !i.result.ok && i.result.voted === i.result.done + 1)
+    const at = mine ? problems.findIndex((x) => x.startsWith(`[방 ${simple.k + 1}] ${mine.title}:`)) : -1
+    if (at >= 0) notes.push(`진짜 휴대폰의 한 표: ${problems.splice(at, 1)[0]}`)
+  }
   const okItems = items.filter((i) => i.result?.ok).length
   check(`주제 ${items.length}개 모두 받은 픽이 보낸 것과 정확히 같아요 (진짜 휴대폰이 넣은 한 표는 따로 봐요)`, okItems >= items.length - (uiOk ? 1 : 0), `${okItems}개만 일치`)
   let bad = 0

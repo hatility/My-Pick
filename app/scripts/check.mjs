@@ -658,7 +658,7 @@ try {
 
   // ── 한눈에 보기 · 통계 · 기록 찾기 · 내 비밀번호 · 백업 ──
   const over = (await admin.get('/api/admin/overview')).data
-  assert.deepEqual([over.server.version, over.server.auditIntact, over.live.length], ['1.0.2', false, 0]) // 앞에서 기록을 일부러 고쳐 둔 상태
+  assert.deepEqual([over.server.version, over.server.auditIntact, over.live.length], ['1.0.3', false, 0]) // 앞에서 기록을 일부러 고쳐 둔 상태
   assert.ok(over.server.dbBytes > 0 && over.rooms.total > 3 && over.today.rooms > 3)
   const stat = (await admin.get('/api/admin/stats')).data.days.at(-1)
   assert.ok(stat.votes > 5 && stat.voters > 5 && stat.items > 5)
@@ -671,7 +671,10 @@ try {
   const helper = client()
   await helper.post('/api/admin/login', { id: 'helper', password: 'helper-pass-1' })
   assert.equal((await helper.post('/api/admin/password', { current: 'wrong-wrong', next: 'new-helper-pass' })).status, 401)
+  assert.equal((await helper.get('/api/admin/session')).data.ownPass, false) // 다른 관리자가 정해 준 비밀번호 그대로
+  assert.equal((await admin.get('/api/admin/session')).data.ownPass, true) // 최고 관리자는 .env
   assert.equal((await helper.post('/api/admin/password', { current: 'helper-pass-1', next: 'new-helper-pass' })).status, 200)
+  assert.equal((await helper.get('/api/admin/session')).data.ownPass, true) // 스스로 바꾼 뒤
   assert.equal((await client().post('/api/admin/login', { id: 'helper', password: 'new-helper-pass' })).status, 200)
   assert.equal((await admin.post('/api/admin/password', { current: 'correct-horse-1', next: 'another-pass-1' })).status, 400) // 최고 관리자는 .env 에서
   assert.equal((await helper.post('/api/admin/backups')).status, 403)
@@ -797,6 +800,9 @@ try {
   assert.equal((await back2.get(`/api/admin/rooms/${later}`)).status, 404) // 백업 때로 돌아갔어요
   assert.equal((await back2.get(`/api/admin/rooms/${fresh.id}`)).status, 200)
   assert.ok((await back2.get('/api/admin/audit')).data.rows.some((r) => r.action === '백업으로 되돌림'))
+  // 되돌린 뒤에도 번호를 이어 가요: 사라진 방의 번호를 새 방이 다시 쓰지 않아요
+  const after = (await back2.post('/api/admin/rooms', { title: '되돌린 뒤에 만든 방', mode: 'simple' })).data.id
+  assert.ok(after > later, `되돌린 뒤 방 번호 ${after} 가 사라진 방 ${later} 보다 커야 해요`)
   assert.ok(readdirSync(join(dir, 'backups')).some((f) => f.startsWith('before-restore-'))) // 되돌리기 전 파일도 남겨 둬요
   ok('백업: 지금 만들기 · 내려받기 · 그때로 되돌리기')
 

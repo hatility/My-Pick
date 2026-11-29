@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { ALargeSmall, Eye, FlaskConical, Hand, Keyboard, KeyRound, MessageCircleQuestion, ShieldCheck, Smartphone, Smile } from 'lucide-react'
 import { api, type Org } from './api'
 import { HomeFoot, Stamp, TopBar } from './parts'
+import { codeInput, FOCUS_FIRST } from './ui'
 import { HeroArt } from './art'
 
 type Checked = { same: boolean; logged: boolean; room: string; title: string; practice: boolean; options: { label: string; votes: number }[]; voted: number; eligible: number; abstain: number; closedAt: number; outcome: 'pass' | 'fail' | null }
@@ -189,6 +190,22 @@ export function Guide() {
           </nav>
         </header>
 
+        {/* 접어 둔 안내: 결과를 지켜보는 기능 소개. 알림이 떴을 때 확인하는 법도 여기에 */}
+        <details className="guide-note">
+          <summary>결과가 바뀌면 내 기기가 알려 줘요</summary>
+          <p>주제가 마감되면 그 결과로 12자리 ‘결과 확인 코드’를 만들어요. 이 브라우저는 그때 본 코드를 기억해 뒀다가, 나중에 같은 주제에 다른 코드가 보이면 ‘이 기기가 마감 때 본 코드와 달라요’라고 알려요. 서버 쪽에서 결과가 바뀌어도 각자의 기기가 알아챌 수 있게 하려는 거예요. 기억은 이 브라우저 안에만 있고 서버로 보내지 않아요.</p>
+          <p>
+            <strong>알림을 봤다면 이렇게 확인해요.</strong>
+          </p>
+          <ol>
+            <li>
+              <a href="/verify">결과 확인</a>에 지금 화면에 보이는 코드를 넣어요. ‘마감했을 때의 결과 그대로예요’라고 나오면 결과는 바뀌지 않은 거예요.
+            </li>
+            <li>시크릿 탭(사생활 보호 창)으로 같은 주소를 열어 봐요. 시크릿 탭은 예전 기억 없이 열리니, 거기서 알림이 없으면 이 브라우저에 남은 옛 기억 때문이에요. 브라우저 설정에서 이 사이트의 자료를 지우면 사라져요.</li>
+            <li>결과 확인에서 ‘그대로’라고 나오지 않으면 진행자나 관리자에게 알려 주세요.</li>
+          </ol>
+        </details>
+
         <section id="join" className="guide-sec">
           <h2>참여하기</h2>
           <ol className="howto">
@@ -258,7 +275,7 @@ export function Guide() {
               손 모양 단추를 누르면 고를 것이 엄지가 닿는 아래쪽으로 모여요.
             </Tip>
             <Tip icon={<ShieldCheck size={20} aria-hidden="true" />} title="결과 확인 코드">
-              마감 때 나오는 12자리를 적어 두면 <a href="/verify">결과 확인</a>에서 결과가 그대로인지 볼 수 있어요.
+              마감 때 나오는 12자리를 적어 두면 <a href="/verify">결과 확인</a>에서 결과가 그대로인지 볼 수 있어요. 이 브라우저도 그 코드를 기억해 뒀다가 나중에 달라지면 알려 줘요.
             </Tip>
           </ul>
           <h3 className="tips-head">진행하는 사람</h3>
@@ -339,7 +356,6 @@ export function Guide() {
           </div>
         </section>
       </main>
-      <HomeFoot org={org} />
     </div>
   )
 }
@@ -388,7 +404,7 @@ export function Verify() {
           <form className="join" onSubmit={submit}>
             <label className="field">
               <span>결과 확인 코드 (12자리)</span>
-              <input className="input input-code" autoComplete="off" autoCapitalize="characters" maxLength={14} placeholder="ABCD-EFGH-JKLM" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} autoFocus />
+              <input className="input input-code" {...codeInput(setCode)} maxLength={14} placeholder="ABCD-EFGH-JKLM" value={code} autoFocus={FOCUS_FIRST} />
             </label>
             {error && (
               <p className="error" role="alert">
@@ -443,14 +459,14 @@ export function Verify() {
           </ul>
         </section>
       </main>
-      <HomeFoot org={org} />
+      <HomeFoot org={org} compact />
     </div>
   )
 }
 
 // ── 이용약관 · 개인정보 처리방침 ──
 // 실제로 서버가 하는 일에 맞춰 적었어요. 숫자(보관 기간 등)는 .env 설정을 그대로 읽어 보여 줘요.
-const EFFECTIVE = '2026년 11월 27일'
+const EFFECTIVE = '2026년 12월 6일'
 function useDoc(title: string) {
   const [org, setOrg] = useState<Org | null>(null)
   useEffect(() => {
@@ -459,7 +475,13 @@ function useDoc(title: string) {
   }, [])
   return org
 }
-function DocPage({ org, title, lead, children }: { org: Org | null; title: string; lead: string; children: React.ReactNode }) {
+function DocPage({ org, out, title, lead, children }: { org: Org | null; out: 'termsUrl' | 'privacyUrl'; title: string; lead: string; children: React.ReactNode }) {
+  // 운영하는 곳이 문서를 다른 곳에 뒀으면 그리로 (http(s) 만, 지금 화면으로는 넘기지 않아요)
+  const url = org?.[out]
+  const go = !!url && /^https?:\/\//i.test(url) && url.replace(/\/+$/, '') !== location.href.replace(/\/+$/, '')
+  useEffect(() => {
+    if (go) location.replace(url!)
+  }, [go, url])
   return (
     <div className="home">
       <TopBar org={org}>
@@ -473,9 +495,14 @@ function DocPage({ org, title, lead, children }: { org: Org | null; title: strin
           <p>{lead}</p>
           <p className="tip">시행일 {EFFECTIVE}</p>
         </header>
+        {org && !go && (
+          <p className="warn doc-sample" role="note">
+            <strong>이 문서는 예시본이에요.</strong> My Pick 에 함께 들어 있는 틀이며, 이 사이트를 운영하는 곳은 자기 서비스에 맞는 이용약관 · 개인정보 처리방침을 따로 마련해야 해요. 예시본을 그대로 써서 생긴 문제의 책임은 이 사이트를 운영하는 곳에 있고, My Pick 을 만든 Team HATILITY · 개발자 · 하남시청소년수련관은 책임지지 않아요.
+          </p>
+        )}
         {children}
       </main>
-      <HomeFoot org={org} />
+      <HomeFoot org={org} compact />
     </div>
   )
 }
@@ -491,7 +518,7 @@ export function Terms() {
   const days = org?.keepDays ?? 7
   const who = org?.name ?? '운영 기관'
   return (
-    <DocPage org={org} title="이용약관" lead="My Pick 을 쓰기 전에 알아 둘 약속이에요. 방을 만들거나 방에 들어오면 이 약관에 동의한 것으로 봐요.">
+    <DocPage org={org} out="termsUrl" title="이용약관" lead="My Pick 을 쓰기 전에 알아 둘 약속이에요. 방을 만들거나 방에 들어오면 이 약관에 동의한 것으로 봐요.">
       <section className="guide-sec">
         <h2>1. My Pick 은</h2>
         <p>방 번호로 모여 여럿이 함께 고르고 결과를 같이 보는 서비스예요. {who}이 운영하고, 가입 없이 누구나 쓸 수 있어요.</p>
@@ -541,18 +568,19 @@ export function Terms() {
           <li>인터넷이나 기기 문제로 시간 안에 픽하지 못한 경우, 그 주제는 참여하지 않은 것으로 세요.</li>
           <li>서버가 진행 중에 다시 켜져도 열려 있던 주제 · 남은 시간 · 받은 픽은 그대로 이어져요. 다만 그 사이에 보낸 픽은 닿지 않았을 수 있으니, 화면에 ‘픽했어요’ 가 보이는지 확인해 주세요.</li>
           <li>서비스는 있는 그대로 제공돼요. 점검 · 고장 · 사고로 멈추거나 자료가 사라질 수 있고, 운영자는 고의나 큰 잘못이 없는 한 그로 인한 손해를 책임지지 않아요.</li>
+          <li>운영자가 개인정보 처리방침에 적은 방법으로 지켰는데도 생긴 해킹 · 악성 프로그램 · 서비스 거부 공격 같은 다른 사람의 불법 행위나 정전 · 통신 장애 · 장비 고장으로 생긴 손해는, 운영자에게 고의나 큰 잘못이 없는 한 책임지지 않아요. 다만 개인정보에 관한 책임은 법에 따라요.</li>
           <li>운영자는 서비스를 바꾸거나 그만둘 수 있어요. 그만둘 때는 첫 화면에 미리 알려요.</li>
         </ul>
       </section>
       <section className="guide-sec">
         <h2>6. 약관이 바뀌면</h2>
         <p>바뀐 내용과 시행일을 이 페이지에 미리 알려요. 바뀐 뒤에도 계속 쓰면 바뀐 약관에 동의한 것으로 봐요.</p>
-        <p>최근에 바뀐 점 ({EFFECTIVE}): 방 번호 · 코드를 마구 넣어 보는 일을 하면 안 되는 일에 더했고, 주제가 열려 있는 동안 받은 픽과 백업을 볼 수 없다는 것, 간편 방식 방은 여러 번 참여할 수 있다는 것, 서버가 다시 켜질 때의 일을 분명히 적었어요.</p>
+        <p>최근에 바뀐 점 ({EFFECTIVE}): ‘결과와 책임의 한계’ 에, 지키는 방법을 다 했는데도 생긴 해킹 같은 다른 사람의 불법 행위나 정전 · 통신 장애 · 장비 고장은 고의나 큰 잘못이 없는 한 책임지지 않는다는 것과 개인정보에 관한 책임은 법에 따른다는 것을 더했어요.</p>
         <h2>7. 다툼이 생기면</h2>
         <p>먼저 아래 문의처로 {who}과 이야기해 풀어요. 그래도 풀리지 않으면 대한민국 법을 따라요.</p>
         <h2>8. 문의</h2>
         <Contact org={org} />
-        <p className="tip">이 약관은 {EFFECTIVE}부터 시행해요 (My Pick 1.0.1). 처음 만든 날은 2026년 11월 26일이에요.</p>
+        <p className="tip">이 약관은 {EFFECTIVE}부터 시행해요 (My Pick 1.0.3). 처음 만든 날은 2026년 11월 26일이에요.</p>
       </section>
     </DocPage>
   )
@@ -577,7 +605,7 @@ export function Privacy() {
     ['진행자 · 운영자가 한 일의 기록', '나중에 고치거나 빼면 드러나게 하려고. 주제를 마감한 순간의 결과(숫자)와 결과 확인 코드도 함께 남아요. 누가 무엇을 골랐는지는 없어요', '방이 지워진 뒤에도 계속 남아요'],
   ]
   return (
-    <DocPage org={org} title="개인정보 처리방침" lead="My Pick 은 이름 · 전화번호 · 이메일 · 생년월일을 받지 않아요. 그래도 서비스가 돌아가려면 다루는 것이 있어서, 무엇을 왜 얼마 동안 다루고 어떻게 지키는지 적어요.">
+    <DocPage org={org} out="privacyUrl" title="개인정보 처리방침" lead="My Pick 은 이름 · 전화번호 · 이메일 · 생년월일을 받지 않아요. 그래도 서비스가 돌아가려면 다루는 것이 있어서, 무엇을 왜 얼마 동안 다루고 어떻게 지키는지 적어요.">
       <section className="guide-sec">
         <h2>1. 가장 중요한 것</h2>
         <ul className="guide-points">
@@ -642,6 +670,7 @@ export function Privacy() {
           <li>주제가 열려 있는 동안에는 받은 픽의 숫자를 진행자 · 운영자에게도 보여 주지 않고, 저장 파일의 백업도 내보내지 않아요 (픽 받는 중에도 공개하기로 정한 방은 빼고).</li>
           <li>진행 기록은 앞뒤를 잇고 열쇠로 봉해서, 저장 파일을 몰래 고치면 드러나요.</li>
           <li>바깥 서비스를 부르지 않고, 밖에서 쓸 때는 HTTPS(암호화된 연결)로 띄우도록 안내해요.</li>
+          <li>자료가 새어 나간 것을 알게 되면 72시간 안에 첫 화면에 알리고, 법이 정한 경우 개인정보보호위원회나 한국인터넷진흥원(KISA)에 신고해요.</li>
         </ul>
       </section>
       <section className="guide-sec">
@@ -660,8 +689,8 @@ export function Privacy() {
         <Contact org={org} />
         <h2>9. 방침이 바뀌면</h2>
         <p>바뀐 내용과 시행일을 이 페이지에 미리 알려요.</p>
-        <p>최근에 바뀐 점 ({EFFECTIVE}): 기기 표시 쿠키, 관리자가 로그인한 기기의 표시, 서버가 다시 켜질 때의 로그인 표시를 표에 더했고, 주제가 열려 있는 동안에는 백업을 뜨거나 내려받지 않는다는 것을 적었어요.</p>
-        <p className="tip">이 방침은 {EFFECTIVE}부터 시행해요 (My Pick 1.0.1). 처음 만든 날은 2026년 11월 26일이에요.</p>
+        <p>최근에 바뀐 점 ({EFFECTIVE}): ‘안전하게 지키는 방법’ 에, 자료가 새어 나간 것을 알면 72시간 안에 알리고 법이 정한 경우 신고한다는 것을 더했어요.</p>
+        <p className="tip">이 방침은 {EFFECTIVE}부터 시행해요 (My Pick 1.0.3). 처음 만든 날은 2026년 11월 26일이에요.</p>
       </section>
     </DocPage>
   )
@@ -771,7 +800,7 @@ export function Feedback() {
           </form>
         )}
       </main>
-      <HomeFoot org={org} />
+      <HomeFoot org={org} compact />
     </div>
   )
 }
@@ -897,7 +926,6 @@ export function About() {
           )}
         </section>
       </main>
-      <HomeFoot org={org} />
     </div>
   )
 }

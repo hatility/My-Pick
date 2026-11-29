@@ -46,7 +46,7 @@ const measure = () => {
       if (/^(BUTTON|A)$/.test(el.tagName) && !(el.innerText || '').trim() && !el.getAttribute('aria-label')) say('이름 없는 버튼', el)
     }
     if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') {
-      if (!el.labels?.length && !el.getAttribute('aria-label') && el.type !== 'hidden') say('이름 없는 입력 칸', el)
+      if (!el.labels?.length && !el.getAttribute('aria-label') && !document.getElementById(el.getAttribute('aria-labelledby') || ' ')?.textContent?.trim() && el.type !== 'hidden') say('이름 없는 입력 칸', el)
     }
     const h = /^H([1-6])$/.exec(el.tagName)
     if (h) {

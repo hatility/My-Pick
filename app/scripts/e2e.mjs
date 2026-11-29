@@ -339,10 +339,25 @@ try {
   await screen.getByText(/결과 확인 코드/).first().waitFor()
   const checker = await open('결과 확인', { viewport: { width: 1280, height: 860 } })
   await checker.goto(`${base}/verify`)
+  // 자판이 한글이어도 코드가 영문 글쇠로 쳐져요 (두벌식: 뮻ㅇ → ABCD, 겹받침 · 겹모음도), 방 번호 칸은 기기 기본 숫자판
+  await checker.getByLabel(/결과 확인 코드/).fill('뮻ㅇ-2ㅘㄳ')
+  assert.equal(await checker.getByLabel(/결과 확인 코드/).inputValue(), 'ABCD-2HKRT')
+  assert.equal(await pc.getByLabel('방 번호').first().getAttribute('type').catch(() => 'tel'), 'tel')
   await checker.getByLabel(/결과 확인 코드/).fill(proof)
   await checker.getByRole('button', { name: '확인하기' }).click()
   await checker.getByText('마감했을 때의 결과 그대로예요.').waitFor()
   await checker.screenshot({ path: `${shots}/verify-1280.png`, fullPage: true })
+  // 서버를 새로 설치해 주제 번호가 다시 쓰여도 잘못된 경고가 뜨지 않아요: 같은 번호 · 다른 마감 시각의 옛 코드(1.0.2 까지의 열쇠 모양 포함)가 남아 있어도 조용해요
+  await pc.evaluate(() => {
+    for (const k of Object.keys(localStorage)) {
+      const m = /^mypick-proof-(\d+)-\d+$/.exec(k)
+      if (m) (localStorage.setItem(`mypick-proof-${m[1]}`, 'ZZZZ-ZZZZ-ZZZZ'), localStorage.setItem(`mypick-proof-${m[1]}-1`, 'ZZZZ-ZZZZ-ZZZZ'))
+    }
+  })
+  await pc.reload()
+  await pc.getByText('결과 확인 코드').first().waitFor()
+  assert.equal(await pc.getByText('이 기기가 마감 때 본 코드').count(), 0)
+  await pc.evaluate(() => Object.keys(localStorage).filter((k) => !/^mypick-proof-\d+-\d{6,}$/.test(k) && k.startsWith('mypick-proof-')).forEach((k) => localStorage.removeItem(k)))
   // 이 기기가 마감 때 본 코드와 달라지면 경고 (기억해 둔 코드를 일부러 바꿔 놓고 다시 열어 봐요)
   await pc.evaluate(() => {
     for (const k of Object.keys(localStorage)) if (k.startsWith('mypick-proof-')) localStorage.setItem(k, 'AAAA-BBBB-CCCC')

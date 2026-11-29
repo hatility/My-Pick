@@ -1,8 +1,8 @@
 // PC 화면 · 모바일 화면 · 큰 화면 · 관리자 화면이 같이 쓰는 조각
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Moon, Sun } from 'lucide-react'
-import { BoxArt } from './art'
-import { toast } from './ui'
+import { HeroArt, BoxArt } from './art'
+import { codeInput, FOCUS_FIRST, toast } from './ui'
 import { api, ApiError, type Item, type Org, type RoomState } from './api'
 
 /** skew: 서버 시계 − 이 기기 시계. 남은 시간을 모두가 같게 보도록 서버 시계에 맞춰요. */
@@ -287,7 +287,7 @@ const FOOT: [string, string][] = [
   ['/privacy', '개인정보 처리방침'],
 ]
 /** 맨 아래 칸 (PC · 안내 페이지): 흰 카드 하나에 My Pick 소개 · ‘하틸리티가 만든 상자’ 칩 · 바로가기. 하틸리티 메인 사이트 · 그려봄과 같은 짜임이에요.
-    휴대폰에서는 링크만 몇 줄로 줄여요 (styles.css). compact 는 휴대폰 참여 화면용: 예전처럼 작은 링크 한 줄만 */
+    휴대폰에서는 링크만 몇 줄로 줄여요 (styles.css). compact 는 휴대폰 참여 화면과 일하는 화면 · 긴 문서(결과 확인 · 약관 · 방침 · 오류 제보)용: 예전처럼 작은 링크 한 줄만 */
 const FOOT_COLS: [string, [string, string, string][]][] = [
   // ‘방 만들기’ 는 첫 화면의 띠와 겹쳐서 넣지 않아요
   ['함께하기', [['/', '방 들어가기', 'M5 12h14M13 6l6 6-6 6'], ['/host', '내가 만든 방 진행하기', 'M4 5h16v11H4zM9 20h6M12 16v4'], ['/verify', '결과 확인', 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM8.5 12l2.5 2.5 4.5-5']]],
@@ -332,7 +332,7 @@ export function HomeFoot({ org, compact = false }: { org: Org | null; compact?: 
               <b>My Pick</b>
             </a>
             <p>방 번호 하나로 모여 함께 고르고, 결과를 같이 봐요. 누가 무엇을 골랐는지는 어디에도 남지 않아요.</p>
-            <a className="foot-made" href="https://github.com/hatility" rel="noopener">
+            <a className="foot-made" href="https://hatility.hyidc.co.kr/" rel="noopener">
               <img src="/hatility.png" alt="" width={32} height={32} loading="lazy" />
               <span>
                 <b>하틸리티가 만든 상자</b>
@@ -461,6 +461,40 @@ export const AppMark = () => (
     <b>My Pick</b>
   </span>
 )
+/** 로그인 화면(관리자 · 방장)의 왼쪽 남색 소개 칸: 그림 · 한 줄 소개 · 할 수 있는 일 세 칸. 휴대폰에서는 얇은 띠로 줄어요 (admin.css 의 .lg) */
+export function LoginSide({ org, tag, say, note, can }: { org: Org | null; tag: string; say: [string, string]; note: string; can: [string, string, string][] }) {
+  return (
+    <aside className="lg-side">
+      <div className="lg-top">
+        <a className="lg-brand" href="/" aria-label="My Pick 처음으로">
+          <AppMark />
+        </a>
+        <span className="lg-tag">{tag}</span>
+      </div>
+      <div className="lg-hero">
+        <HeroArt />
+        <p className="lg-say">
+          {say[0]}
+          <br />
+          {say[1]}
+        </p>
+        <p>{note}</p>
+      </div>
+      <ul className="lg-can">
+        {can.map(([d, title, sub]) => (
+          <li key={title}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d={d} />
+            </svg>
+            <b>{title}</b>
+            <small>{sub}</small>
+          </li>
+        ))}
+      </ul>
+      {org?.name && <p className="lg-org">{org.name}</p>}
+    </aside>
+  )
+}
 /** 관리 · 방장 화면의 맨 아래 줄: 어느 기관의 화면인지 조용히 */
 export function AdFoot({ org, label }: { org: Org | null; label: string }) {
   return (
@@ -536,7 +570,7 @@ export function JoinForm({ onJoined }: { onJoined: () => void }) {
       {!need ? (
         <label className="field">
           <span>방 번호</span>
-          <input className="input input-code" inputMode="numeric" autoComplete="off" maxLength={6} placeholder="6자리 숫자" value={room} onChange={(e) => setRoom(e.target.value.replace(/\D/g, ''))} autoFocus />
+          <input className="input input-code" type="tel" autoComplete="off" maxLength={6} placeholder="6자리 숫자" value={room} onChange={(e) => setRoom(e.target.value.replace(/\D/g, ''))} autoFocus={FOCUS_FIRST} />
         </label>
       ) : (
         <>
@@ -550,13 +584,13 @@ export function JoinForm({ onJoined }: { onJoined: () => void }) {
           {need.needPass && (
             <label className="field">
               <span>방 비밀번호</span>
-              <input className="input" type="password" autoComplete="off" maxLength={100} placeholder="진행자가 알려 준 비밀번호" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
+              <input className="input" type="password" autoComplete="off" maxLength={100} placeholder="진행자가 알려 준 비밀번호" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus={FOCUS_FIRST} />
             </label>
           )}
           {need.needCode && (
             <label className="field">
               <span>입장 코드</span>
-              <input className="input input-code" autoComplete="off" autoCapitalize="characters" maxLength={12} placeholder="받은 코드 8자리" value={entryCode} onChange={(e) => setEntryCode(e.target.value.toUpperCase())} autoFocus={!need.needPass} />
+              <input className="input input-code" {...codeInput(setEntryCode)} maxLength={12} placeholder="받은 코드 8자리" value={entryCode} autoFocus={FOCUS_FIRST && !need.needPass} />
             </label>
           )}
         </>
@@ -575,7 +609,21 @@ export function JoinForm({ onJoined }: { onJoined: () => void }) {
 
 /** 첫 화면 아래쪽: 방을 만들고 싶은 사람에게 (누구나 방 만들기가 켜져 있을 때만) */
 export function HostDoor({ org }: { org: Org | null }) {
-  if (!org?.open) return null
+  // 누구나 방 만들기를 꺼 둔 곳에서도 진행을 맡은 사람(관리자가 만든 방의 공동 진행자 등)이 들어갈 길은 있어야 해요
+  if (!org?.open)
+    return (
+      <section className="door" aria-labelledby="door-title">
+        <div>
+          <h2 id="door-title">진행을 맡았나요?</h2>
+          <p>방 번호와 받은 비밀번호로 진행 화면에 들어가요.</p>
+        </div>
+        <div className="actions actions-start">
+          <a className="btn" href="/host">
+            진행하러 들어가기
+          </a>
+        </div>
+      </section>
+    )
   return (
     <section className="door" aria-labelledby="door-title">
       <div>
@@ -586,7 +634,7 @@ export function HostDoor({ org }: { org: Org | null }) {
         <a className="btn" href="/new">
           방 만들기
         </a>
-        <a className="link" href="/host">
+        <a className="btn" href="/host">
           내가 만든 방 진행하기
         </a>
       </div>
@@ -697,7 +745,9 @@ export function Result({ item }: { item: Item }) {
     setSeen(null)
     if (!item.proof) return
     try {
-      const key = `mypick-proof-${item.id}`
+      // 열쇠에 마감 시각도 넣어요. 주제 번호만 쓰면, 서버를 새로 설치하거나 백업으로 되돌려 번호가 다시 쓰일 때
+      // 전혀 다른 주제의 옛 코드와 견줘서 잘못된 경고가 떴어요 (1.0.3 에서 고침)
+      const key = `mypick-proof-${item.id}-${item.closedAt}`
       const kept = localStorage.getItem(key)
       if (kept) setSeen({ id: item.id, code: kept })
       else localStorage.setItem(key, item.proof)
@@ -750,7 +800,7 @@ export function Result({ item }: { item: Item }) {
       )}
       {item.proof && first && first !== item.proof && (
         <p className="error" role="alert">
-          이 기기가 마감 때 본 코드({first})와 달라요. 마감한 뒤에 결과가 바뀌었을 수 있어요. 진행자나 관리자에게 알려 주세요.
+          이 기기가 마감 때 본 코드({first})와 달라요. 마감한 뒤에 결과가 바뀌었을 수 있어요. <a href="/verify">결과 확인</a>에 지금 코드를 넣어 보고, ‘그대로’라고 나오지 않으면 진행자나 관리자에게 알려 주세요.
         </p>
       )}
     </div>

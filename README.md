@@ -12,13 +12,13 @@
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-14213d)](LICENSE)
 ![Docker](https://img.shields.io/badge/docker-compose-cf2a2a)
 ![Node](https://img.shields.io/badge/node-24-14213d)
-![Version](https://img.shields.io/badge/version-1.0.2-cf2a2a)
+![Version](https://img.shields.io/badge/version-1.0.3-cf2a2a)
 
 <img src="docs/screenshots/home-pc.png" width="820" alt="My Pick 첫 화면" />
 
 </div>
 
-> **지금 버전은 1.0.2 예요.** 카카오톡으로 주소를 보낼 때 미리보기 그림이 떠요. 1.0.1 에서는 100명 · 1000명 · 2000명 모의 진행과 공격 시험으로 찾은 문제를 고치고, 끝내는 버튼과 맨 아래 칸을 다듬었어요. 바뀐 것은 [CHANGELOG.md](CHANGELOG.md) 에 있어요.
+> **지금 버전은 1.0.3 이에요.** 결과 아래에 잘못 뜨던 경고와 휴대폰 자판 문제를 고치고, 관리자 · 방장의 로그인 화면과 진행 화면을 새로 짰어요. 바뀐 것은 [CHANGELOG.md](CHANGELOG.md) 에 있어요.
 
 ## 이렇게 써요
 
@@ -36,6 +36,7 @@
 
 **참여하는 사람**
 - 방 번호(또는 QR)만으로 참여, 새로고침해도 이어서
+- 자판이 한글로 되어 있어도 입장 코드 · 결과 확인 코드가 그대로 쳐져요
 - 카카오톡 · 메신저로 주소를 보내면 미리보기 그림과 소개 글이 떠요
 - PC · 휴대폰 · 태블릿 화면, 어두운 화면, 한 손 모드, 글자 크기, 쉬운 말 모드
 - 기다리는 동안 진행 상황, 조용한 손들기(누가 눌렀는지 모르게), 마감 뒤 익명으로 확인 요청 보내기
@@ -69,7 +70,7 @@
 
 ## 바로 띄우기
 
-Docker 만 있으면 돼요. [Releases](https://github.com/hatility/My-Pick/releases) 의 `my-pick-v1.0.2.zip` 을 받아 풀거나, 저장소를 받아요.
+Docker 만 있으면 돼요. [Releases](https://github.com/hatility/My-Pick/releases) 의 `my-pick-v1.0.3.zip` 을 받아 풀거나, 저장소를 받아요.
 
 ```bash
 git clone https://github.com/hatility/My-Pick.git
@@ -114,6 +115,7 @@ docker compose up -d --build
 | `CONTACT` | (없음) | 이용약관 · 개인정보 처리방침의 문의처 (정식 운영에는 꼭) |
 | `AUDIT_SECRET` | (없음) | 기록을 봉하는 열쇠 (정식 운영에는 꼭). 바꾸거나 잃어버리면 그전 기록이 ‘어긋남’으로 보여요 |
 | `SITE_URL` · `DOMAIN` | (없음) | 실제 주소 · HTTPS 로 띄울 때의 도메인 |
+| `TERMS_URL` · `PRIVACY_URL` | (없음) | 이용약관 · 개인정보 처리방침을 밖에 둘 때의 주소. 비워 두면 앱 안의 예시본이 보여요 |
 | `PORT` | `8082` | 바깥 포트 |
 | `PUBLIC_ROOMS` | `1` | 누구나 방 만들기. 끄려면 `0` |
 | `ROOM_KEEP_DAYS` | `7` | 방장이 만든 방을 마지막으로 쓴 뒤 며칠 두는지 |
@@ -145,6 +147,7 @@ npm run load -- 300   # 300명이 한 방에 들어올 때
 npm run drill            # 100명, 거의 모든 기능
 npm run drill:1000       # 1000명, 방 5개, 관리자 여럿이 동시에
 npm run drill:2000 -- 7  # 2000명, 무작위 사용자 (뒤의 숫자는 씨앗)
+npm run drill:3000 -- 7  # 3000명으로 같은 시험
 npm run drill:attack     # 공격 59가지. 끝난 뒤 1분은 접속 주소가 잠겨요
 npm run drill:screen     # 큰 화면에 선택지 · 주제가 많을 때
 ```

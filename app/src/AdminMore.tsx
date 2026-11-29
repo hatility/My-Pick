@@ -316,7 +316,7 @@ export function Backups({ top }: { top: boolean }) {
   }, [])
   if (!data) return null
   const restore = async (f: Backup) => {
-    if (!(await ask(`${f.name} 때로 되돌릴까요?\n그 뒤에 만든 방 · 픽 · 설정은 모두 사라져요. 지금 상태는 따로 남겨 두지만, 서버가 잠깐 꺼졌다 켜져요.`, { ok: '되돌리기', danger: true }))) return
+    if (!(await ask(`${f.name} 때로 되돌릴까요?\n그 뒤에 만든 방 · 주제 · 결과 · 기록 · 설정이 모두 사라지고, 그 결과의 확인 코드도 더는 확인할 수 없어요. 지금 상태는 백업 폴더에 따로 남겨 두지만, 서버가 잠깐 꺼졌다 켜져요.`, { ok: '되돌리기', danger: true }))) return
     api(`/api/admin/backups/${f.name}/restore`, 'POST').then(
       () => {
         setNote('되돌리는 중이에요. 10초 뒤에 다시 열어요.')

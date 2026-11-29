@@ -141,3 +141,40 @@ export function describe(detail: Record<string, unknown>) {
   }
   return out.join(', ')
 }
+
+/* ── 코드 입력 칸: 자판이 한글로 되어 있어도 그대로 쳐지게 ──
+   입장 코드 · 결과 확인 코드는 영문 대문자와 숫자예요. 휴대폰 외부 자판 앱이나 PC 의 한/영 상태 때문에 한글이 쳐지면
+   같은 자리의 영문 글쇠로 바꿔요 (두벌식: ㅁ→A, ㅠ→B, ‘뮻’→ABC). 다른 배열(천지인 등)은 바꾸지 못해요. */
+const CHO = ['r', 'R', 's', 'e', 'E', 'f', 'a', 'q', 'Q', 't', 'T', 'd', 'w', 'W', 'c', 'z', 'x', 'v', 'g']
+const JUNG = ['k', 'o', 'i', 'O', 'j', 'p', 'u', 'P', 'h', 'hk', 'ho', 'hl', 'y', 'n', 'nj', 'np', 'nl', 'b', 'm', 'ml', 'l']
+const JONG = ['', 'r', 'R', 'rt', 's', 'sw', 'sg', 'e', 'f', 'fr', 'fa', 'fq', 'ft', 'fx', 'fv', 'fg', 'a', 'q', 'qt', 't', 'T', 'd', 'w', 'c', 'z', 'x', 'v', 'g']
+// 낱자(ㄱ~ㅎ 30자, ㅏ~ㅣ 21자)가 유니코드에 놓인 순서대로
+const JAMO = ['r', 'R', 'rt', 's', 'sw', 'sg', 'e', 'E', 'f', 'fr', 'fa', 'fq', 'ft', 'fx', 'fv', 'fg', 'a', 'q', 'Q', 'qt', 't', 'T', 'd', 'w', 'W', 'c', 'z', 'x', 'v', 'g', ...JUNG]
+export function toKeys(text: string): string {
+  let out = ''
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!
+    if (c >= 0xac00 && c <= 0xd7a3) {
+      const n = c - 0xac00
+      out += CHO[Math.floor(n / 588)] + JUNG[Math.floor((n % 588) / 28)] + JONG[n % 28]
+    } else if (c >= 0x3131 && c <= 0x3163) out += JAMO[c - 0x3131]
+    else out += ch
+  }
+  return out.toUpperCase()
+}
+/** 코드 입력 칸에 펼쳐 넣는 속성. 한글을 조합하는 동안에는 건드리지 않고(안드로이드 자판이 글자를 겹쳐 넣지 않게), 조합이 끝나면 바꿔요 */
+export function codeInput(set: (v: string) => void) {
+  return {
+    autoComplete: 'off',
+    autoCapitalize: 'characters',
+    autoCorrect: 'off',
+    spellCheck: false,
+    onChange: (e: { target: { value: string }; nativeEvent: Event }) => set((e.nativeEvent as InputEvent).isComposing ? e.target.value : toKeys(e.target.value)),
+    onCompositionEnd: (e: { currentTarget: { value: string } }) => set(toKeys(e.currentTarget.value)),
+  } as const
+}
+
+/** 화면이 뜨자마자 입력 칸에 커서를 넣어도 되는 기기인지 (마우스 · 자판을 쓰는 PC 만).
+    휴대폰 · 태블릿에서는 넣지 않아요: 손이 닿기 전에 커서만 들어가면 자판은 안 뜨고, 그 칸을 눌러도
+    ‘이미 커서가 있는 칸’이라 외부 자판 앱이 올라오지 않는 일이 있어요 (아이폰 · 안드로이드 모두). */
+export const FOCUS_FIRST = typeof matchMedia === 'function' && !matchMedia('(pointer: coarse)').matches

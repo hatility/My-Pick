@@ -1,6 +1,6 @@
 {
   "name": "my-pick",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "My Pick — 익명으로 함께 고르는 My Pick",
   "private": true,
   "type": "module",
@@ -20,6 +20,7 @@
     "drill": "node --env-file-if-exists=.env scripts/drill-100.mjs",
     "drill:1000": "node --env-file-if-exists=.env scripts/drill-1000.mjs",
     "drill:2000": "node --env-file-if-exists=.env scripts/drill-2000.mjs",
+    "drill:3000": "DRILL_TOTAL=3000 node --env-file-if-exists=.env scripts/drill-2000.mjs",
     "drill:attack": "node --env-file-if-exists=.env scripts/drill-attack.mjs",
     "drill:screen": "node --env-file-if-exists=.env scripts/drill-screen.mjs"
   },

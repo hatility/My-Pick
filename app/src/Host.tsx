@@ -3,13 +3,13 @@
 // 방 진행 화면은 관리자 화면의 것을 그대로 써요. 기관 설정 · 기록 · 다른 방은 관리자만 볼 수 있어요.
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { LogOut } from 'lucide-react'
-import { ask } from './ui'
+import { ask, FOCUS_FIRST } from './ui'
 import { api, type Org } from './api'
-import { AdFoot, AppMark, Stamp, ThemeToggle, TopBar } from './parts'
+import { AdFoot, AppMark, Stamp, ThemeToggle, TopBar, LoginSide } from './parts'
 import { Err, RoomForm, RoomPage, useAct, type Defaults } from './Admin'
 import { Lost, Result, TimeLeft, useLive } from './parts'
 import { Qr } from './Qr'
-import { BellRing, CircleStop, MonitorUp, Pause, Play, Plus, SkipForward, Square } from 'lucide-react'
+import { BellRing, CircleStop, MonitorUp, Pause, Play, Plus, SkipForward, Square, Eye, EyeOff, ShieldCheck } from 'lucide-react'
 import type { RoomState } from './api'
 
 function useOrg() {
@@ -153,7 +153,7 @@ export function HostPage() {
   if (!roomId) return <HostLogin org={org} onDone={check} />
   if (!defs) return null
   return (
-    <div className="ad">
+    <div className="ad ad-host">
       <header className="ad-bar">
         <AppMark />
         <strong className="ad-role">{role === 'cohost' ? '공동 진행자 화면' : '방장 화면'}</strong>
@@ -182,35 +182,49 @@ function HostLogin({ org, onDone }: { org: Org | null; onDone: () => void }) {
     e.preventDefault()
     act(() => api('/api/host/login', 'POST', { room, hostPassword }))
   }
+  const [show, setShow] = useState(false)
+  const can: [string, string, string][] = [
+    ['M8 5l11 7-11 7z', '주제 열기 · 마감', '하나씩 진행'],
+    ['M4 5h16v11H4zM9 20h6M12 16v4', '큰 화면 · 리모컨', '함께 보기'],
+    ['M12 4v11M7 10l5 5 5-5M5 20h14', '결과 내려받기', '인쇄 · 정리'],
+  ]
   return (
-    <main className="ad-login">
-      <header className="ad-login-head">
-        <a className="org-link" href="/" aria-label="My Pick, 첫 화면으로">
-          <AppMark />
-        </a>
-        <h1>방장으로 들어가기</h1>
-        <p>방을 만들 때 나온 방 번호와, 정한 방장 비밀번호를 넣어요.</p>
-      </header>
-      <form className="join" onSubmit={submit}>
-        <label className="field">
-          <span>방 번호</span>
-          <input className="input input-code" inputMode="numeric" autoComplete="off" maxLength={6} placeholder="6자리 숫자" value={room} onChange={(e) => setRoom(e.target.value.replace(/\D/g, ''))} autoFocus />
-        </label>
-        <label className="field">
-          <span>방장 비밀번호 (공동 진행자는 받은 비밀번호)</span>
-          <input className="input" type="password" autoComplete="off" maxLength={100} value={hostPassword} onChange={(e) => setHostPassword(e.target.value)} />
-        </label>
-        <Err text={error} />
-        <button className="btn btn-primary btn-big" disabled={busy}>
-          들어가기
-        </button>
-      </form>
-      {org?.open && (
-        <p className="tip">
-          아직 방이 없나요? <a href="/new">방 만들기</a>
-        </p>
-      )}
-      <AdFoot org={org} label="방장 화면" />
+    <main className="lg lg-host">
+      <LoginSide org={org} tag="방장 화면" say={['내가 만든 방을', '이어서 진행해요']} note="가입 없이, 방 번호와 비밀번호만 있으면 돼요." can={can} />
+      <section className="lg-main">
+        <div className="lg-box">
+          <h1>방장으로 들어가기</h1>
+          <p className="lg-lead">방을 만들 때 나온 방 번호와, 정한 방장 비밀번호를 넣어요.</p>
+          <form className="lg-form" onSubmit={submit}>
+            <label className="field">
+              <span>방 번호</span>
+              <input className="input input-code" type="tel" autoComplete="off" maxLength={6} placeholder="6자리 숫자" value={room} onChange={(e) => setRoom(e.target.value.replace(/\D/g, ''))} autoFocus={FOCUS_FIRST} />
+            </label>
+            <div className="field">
+              <span id="lg-hpw">방장 비밀번호 (공동 진행자는 받은 비밀번호)</span>
+              <span className="lg-pw">
+                <input className="input" type={show ? 'text' : 'password'} aria-labelledby="lg-hpw" autoComplete="off" maxLength={100} value={hostPassword} onChange={(e) => setHostPassword(e.target.value)} />
+                <button type="button" className="lg-eye" aria-label={show ? '입력한 글자 가리기' : '입력한 글자 보기'} aria-pressed={show} onClick={() => setShow(!show)}>
+                  {show ? <EyeOff size={20} aria-hidden="true" /> : <Eye size={20} aria-hidden="true" />}
+                </button>
+              </span>
+            </div>
+            <Err text={error} />
+            <button className="btn btn-primary btn-big" disabled={busy}>
+              들어가기
+            </button>
+            <p className="lg-note">
+              <ShieldCheck size={16} aria-hidden="true" />
+              여러 번 틀리면 잠깐 잠겨요. 비밀번호를 잊었다면 방을 만든 사람이나 관리자에게 물어봐 주세요.
+            </p>
+          </form>
+          <nav className="lg-links" aria-label="다른 곳으로">
+            <a href="/">참여하러 가기</a>
+            {org?.open && <a href="/new">방 만들기</a>}
+            <a href="/guide#host">진행 가이드</a>
+          </nav>
+        </div>
+      </section>
     </main>
   )
 }

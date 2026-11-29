@@ -1,12 +1,12 @@
 // 관리자 화면 (/admin): 로그인 → 방 목록 → 방 하나 진행 (주제 열기 · 마감 · 입장 코드 · 큰 화면) · 기관 설정 · 기록
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { CircleStop, Ellipsis, Keyboard, X, ImageDown, Pause, Archive, ArrowDown, Eye, FlaskConical, Smartphone, ArrowLeft, ArrowUp, Ban, BellRing, Clock, Copy, GripVertical, SkipForward, Download, Scale, DoorClosed, DoorOpen, LogOut, MonitorUp, Pencil, Play, Plus, Printer, ShieldCheck, ShieldAlert, Square, Trash2 } from 'lucide-react'
+import { CircleStop, Ellipsis, Keyboard, X, ImageDown, Pause, Archive, ArrowDown, Eye, FlaskConical, Smartphone, ArrowLeft, ArrowUp, Ban, BellRing, Clock, Copy, GripVertical, SkipForward, Download, Scale, DoorClosed, DoorOpen, LogOut, MonitorUp, Pencil, Play, Plus, Printer, ShieldCheck, ShieldAlert, Square, Trash2, EyeOff, LayoutDashboard, Rows3, Flag, ChartColumn, Settings, ScrollText, UserCog } from 'lucide-react'
 import { resultCard } from './card'
-import { ask, describe, dur, tell, toast } from './ui'
+import { ask, codeInput, describe, dur, FOCUS_FIRST, tell, toast } from './ui'
 import { api, type Item, type Org, type RoomState } from './api'
 import { Qr } from './Qr'
 import { Backups, MyPassword, OverviewTab, RoomLook, ScreenControl, StatsTab } from './AdminMore'
-import { AdFoot, AppMark, Loading, Offline, Practice, shrink, Result, ThemeToggle, TimeLeft, useLive, type Live } from './parts'
+import { AdFoot, AppMark, Loading, LoginSide, Offline, Practice, shrink, Result, ThemeToggle, TimeLeft, useLive, type Live } from './parts'
 import './admin.css'
 
 export type Defaults = { seconds: number; grace: number; maxLogoMb: number; siteUrl: string }
@@ -50,7 +50,7 @@ const printAs = (what: 'codes' | 'results' | 'minutes') => {
 const BASIS = { voted: '픽한 사람', valid: '실제로 고른 사람', joined: '들어온 사람 전체' } as const
 const fmtCode = (c: string) => `${c.slice(0, 4)}-${c.slice(4)}`
 
-type Session = { enabled: boolean; authed: boolean; name: string | null; top: boolean }
+type Session = { enabled: boolean; authed: boolean; name: string | null; top: boolean; ownPass?: boolean }
 type Tab = 'home' | 'rooms' | 'reports' | 'stats' | 'org' | 'audit' | 'admins'
 const when = (t: number) => new Date(t).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
@@ -78,31 +78,52 @@ function Login({ enabled, onDone }: { enabled: boolean; onDone: () => void }) {
     e.preventDefault()
     act(() => api('/api/admin/login', 'POST', { id, password }))
   }
+  const [show, setShow] = useState(false)
+  // 두 칸: 왼쪽은 남색 소개 칸(그림 · 한 줄 소개 · 할 수 있는 일), 오른쪽은 로그인. 휴대폰에서는 왼쪽이 얇은 띠로 줄어요.
+  // 방장 · 공동 진행자는 여기가 아니라 따로 있는 화면(/host)으로 들어가요.
+  const can: [string, string, string][] = [
+    ['M4 5h16v14H4zM4 10h16', '방 · 주제', '만들고 진행'],
+    ['M4 19V9M10 19V5M16 19v-7M21 19H3', '한눈에 · 통계', '지금 열린 픽'],
+    ['M6 11V8a6 6 0 0 1 12 0v3M5 11h14v9H5z', '기록 · 백업', '열쇠로 봉함'],
+  ]
   return (
-    <main className="ad-login">
-      <header className="ad-login-head">
-        <AppMark />
-        <h1>관리자 로그인</h1>
-        <p>
-          운영을 맡은 사람만 들어와요. 참여하려면 <a href="/">첫 화면</a>으로 가 주세요.
-        </p>
-      </header>
-      {!enabled && <p className="warn">관리자 비밀번호가 아직 없어요. .env 파일의 ADMIN_PASSWORD 를 8자 이상으로 넣고 서버를 다시 띄워 주세요.</p>}
-      <form className="join" onSubmit={submit}>
-        <label className="field">
-          <span>아이디</span>
-          <input className="input" autoComplete="username" value={id} onChange={(e) => setId(e.target.value)} autoFocus />
-        </label>
-        <label className="field">
-          <span>비밀번호</span>
-          <input className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        </label>
-        <Err text={error} />
-        <button className="btn btn-primary btn-big" disabled={busy || !enabled}>
-          로그인
-        </button>
-      </form>
-      <AdFoot org={org} label="관리 화면" />
+    <main className="lg">
+      <LoginSide org={org} tag="관리 화면" say={['방을 열고, 지켜보고,', '기록으로 남겨요']} note="누가 무엇을 골랐는지는 관리자도 볼 수 없어요." can={can} />
+      <section className="lg-main">
+        <div className="lg-box">
+          <h1>관리자 로그인</h1>
+          <p className="lg-lead">운영을 맡은 사람만 들어와요.</p>
+          {!enabled && <p className="warn">관리자 비밀번호가 아직 없어요. .env 파일의 ADMIN_PASSWORD 를 8자 이상으로 넣고 서버를 다시 띄워 주세요.</p>}
+          <form className="lg-form" onSubmit={submit}>
+            <label className="field">
+              <span>아이디</span>
+              <input className="input" autoComplete="username" autoCapitalize="none" spellCheck={false} value={id} onChange={(e) => setId(e.target.value)} autoFocus={FOCUS_FIRST} />
+            </label>
+            <div className="field">
+              <span id="lg-pw">비밀번호</span>
+              <span className="lg-pw">
+                <input className="input" type={show ? 'text' : 'password'} aria-labelledby="lg-pw" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                <button type="button" className="lg-eye" aria-label={show ? '입력한 글자 가리기' : '입력한 글자 보기'} aria-pressed={show} onClick={() => setShow(!show)}>
+                  {show ? <EyeOff size={20} aria-hidden="true" /> : <Eye size={20} aria-hidden="true" />}
+                </button>
+              </span>
+            </div>
+            <Err text={error} />
+            <button className="btn btn-primary btn-big" disabled={busy || !enabled}>
+              로그인
+            </button>
+            <p className="lg-note">
+              <ShieldCheck size={16} aria-hidden="true" />
+              여러 번 틀리면 잠깐 잠겨요. 로그인한 기록은 남아요.
+            </p>
+          </form>
+          <nav className="lg-links" aria-label="다른 곳으로">
+            <a href="/">참여하러 가기</a>
+            <a href="/host">방장 · 공동 진행자로 들어가기</a>
+            <a href="/guide">이용 가이드</a>
+          </nav>
+        </div>
+      </section>
     </main>
   )
 }
@@ -119,6 +140,11 @@ function Console({ me, onLogout }: { me: Session; onLogout: () => void }) {
     api<Defaults>('/api/admin/defaults').then(setDefs, () => {})
     countReports()
   }, [])
+  // 다른 관리자가 정해 준 비밀번호를 그대로 쓰고 있으면 바꾸라고 알려요 (바꾸면 사라져요)
+  const [ownPass, setOwnPass] = useState(me.ownPass !== false)
+  useEffect(() => {
+    if (!ownPass) api<Session>('/api/admin/session').then((s) => setOwnPass(s.ownPass !== false), () => {})
+  }, [tab])
   const go = (id: number | null) => {
     setRoomId(id)
     setTab('rooms')
@@ -126,12 +152,13 @@ function Console({ me, onLogout }: { me: Session; onLogout: () => void }) {
   }
   if (!defs) return null
   return (
-    <div className="ad">
+    <div className="ad ad-admin">
       <header className="ad-bar">
         <AppMark />
         <nav className="ad-tabs" aria-label="관리자 메뉴">
           {(['home', 'rooms', 'reports', 'stats', 'org', 'audit', ...(me.top ? (['admins'] as const) : [])] as Tab[]).map((t) => (
             <button key={t} className="ad-tab" aria-current={tab === t ? 'page' : undefined} onClick={() => (t === 'rooms' ? go(null) : setTab(t))}>
+              {{ home: <LayoutDashboard size={18} aria-hidden="true" />, rooms: <Rows3 size={18} aria-hidden="true" />, reports: <Flag size={18} aria-hidden="true" />, stats: <ChartColumn size={18} aria-hidden="true" />, org: <Settings size={18} aria-hidden="true" />, audit: <ScrollText size={18} aria-hidden="true" />, admins: <UserCog size={18} aria-hidden="true" /> }[t]}
               {{ home: '한눈에', rooms: '방 목록', reports: reports ? `신고 ${reports}` : '신고', stats: '통계', org: '설정', audit: '기록', admins: '관리자' }[t]}
             </button>
           ))}
@@ -144,6 +171,14 @@ function Console({ me, onLogout }: { me: Session; onLogout: () => void }) {
         </button>
       </header>
       <main className="ad-main">
+        {!ownPass && (
+          <p className="warn">
+            지금 비밀번호는 다른 관리자가 정해 준 거예요. 나만 아는 것으로 바꿔 주세요.{' '}
+            <button className="link" onClick={() => setTab('org')}>
+              설정에서 비밀번호 바꾸기
+            </button>
+          </p>
+        )}
         {tab === 'home' && <OverviewTab onOpen={go} onReports={() => setTab('reports')} />}
         {tab === 'stats' && <StatsTab />}
         {tab === 'org' && <OrgTab org={org} setOrg={setOrg} defs={defs} top={me.top} />}
@@ -589,6 +624,9 @@ export function RoomPage({ id, defs, onBack, onOpen, backLabel = '목록으로' 
             </span>
           )}
         </div>
+      </section>
+      {/* 안내 글 · 큰 화면에 띄울 것: 방장 화면에서는 오른쪽 칸 위에 놓여요 */}
+      <div className="room-notes">
         {watch && (
           <p data-view="prep" className="tip" role="status">
             지켜보기 주소: <code className="watch-link">{watch}</code> 이 주소를 받은 사람은 진행 상황 · 결과 · 이 방의 기록만 볼 수 있어요.
@@ -629,7 +667,7 @@ export function RoomPage({ id, defs, onBack, onOpen, backLabel = '목록으로' 
         )}
         {!s.room.closed && !s.room.locked && s.room.mode === 'simple' && s.joined > 0 && <p data-view="run" className="tip">모두 들어왔으면 ‘입장 마감’을 눌러 주세요. 들어온 사람 수가 실제 인원과 같으면 겹쳐 들어온 사람이 없는 거예요.</p>}
         <Err text={error} />
-      </section>
+      </div>
 
       {s.hands && s.hands.question + s.hands.more > 0 && (
         <div data-view="run" className="warn hands-host" role="status">
@@ -1105,7 +1143,7 @@ function ItemForm({ initial, roomSeconds, submitLabel, onSubmit, onCancel }: { i
       </div>
       <label className="field">
         <span>주제 제목</span>
-        <input className="input" maxLength={100} placeholder="예: 축제 주제를 골라 주세요" value={title} onChange={(e) => setTitle(e.target.value)} required autoFocus />
+        <input className="input" maxLength={100} placeholder="예: 축제 주제를 골라 주세요" value={title} onChange={(e) => setTitle(e.target.value)} required autoFocus={FOCUS_FIRST} />
       </label>
       <OptionsEditor list={opts} onChange={setOpts} />
       <div className="grid2">
@@ -1448,7 +1486,7 @@ function Codes({ roomId, room, total, used, siteUrl, refresh }: { roomId: number
         >
           <label className="field field-inline">
             <span>쓴 코드 다시 열기</span>
-            <input className="input input-code" autoComplete="off" autoCapitalize="characters" maxLength={12} placeholder="코드 8자리" value={again} onChange={(e) => setAgain(e.target.value.toUpperCase())} required />
+            <input className="input input-code" {...codeInput(setAgain)} maxLength={12} placeholder="코드 8자리" value={again} required />
           </label>
           <button className="btn" disabled={busy}>
             다시 열기
