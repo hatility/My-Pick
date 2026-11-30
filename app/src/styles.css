@@ -2890,3 +2890,8 @@ details > summary:focus-visible {
   margin-bottom: 4px;
   font-size: 1.05rem;
 }
+
+/* 방 비밀번호처럼 가볍게 가리는 칸 (ui.ts 의 secretInput): 글자만 점으로 보여요. 아이폰 외부 자판이 막히지 않게 type 은 text 예요 */
+.secret {
+  -webkit-text-security: disc;
+}

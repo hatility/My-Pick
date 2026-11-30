@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Moon, Sun } from 'lucide-react'
 import { HeroArt, BoxArt } from './art'
-import { codeInput, FOCUS_FIRST, toast } from './ui'
+import { codeInput, FOCUS_FIRST, roomNumberInput, secretInput, toast } from './ui'
 import { api, ApiError, type Item, type Org, type RoomState } from './api'
 
 /** skew: 서버 시계 − 이 기기 시계. 남은 시간을 모두가 같게 보도록 서버 시계에 맞춰요. */
@@ -570,7 +570,7 @@ export function JoinForm({ onJoined }: { onJoined: () => void }) {
       {!need ? (
         <label className="field">
           <span>방 번호</span>
-          <input className="input input-code" type="tel" autoComplete="off" maxLength={6} placeholder="6자리 숫자" value={room} onChange={(e) => setRoom(e.target.value.replace(/\D/g, ''))} autoFocus={FOCUS_FIRST} />
+          <input className="input input-code" {...roomNumberInput} placeholder="6자리 숫자" value={room} onChange={(e) => setRoom(e.target.value.replace(/\D/g, ''))} autoFocus={FOCUS_FIRST} />
         </label>
       ) : (
         <>
@@ -584,7 +584,7 @@ export function JoinForm({ onJoined }: { onJoined: () => void }) {
           {need.needPass && (
             <label className="field">
               <span>방 비밀번호</span>
-              <input className="input" type="password" autoComplete="off" maxLength={100} placeholder="진행자가 알려 준 비밀번호" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus={FOCUS_FIRST} />
+              <input {...secretInput()} maxLength={100} placeholder="진행자가 알려 준 비밀번호" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus={FOCUS_FIRST} />
             </label>
           )}
           {need.needCode && (

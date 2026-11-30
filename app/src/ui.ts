@@ -178,3 +178,24 @@ export function codeInput(set: (v: string) => void) {
     휴대폰 · 태블릿에서는 넣지 않아요: 손이 닿기 전에 커서만 들어가면 자판은 안 뜨고, 그 칸을 눌러도
     ‘이미 커서가 있는 칸’이라 외부 자판 앱이 올라오지 않는 일이 있어요 (아이폰 · 안드로이드 모두). */
 export const FOCUS_FIRST = typeof matchMedia === 'function' && !matchMedia('(pointer: coarse)').matches
+
+/* ── 아이폰 외부 자판(한글 자판 앱)이 막히지 않게 ──
+   아이폰은 보안 때문에 비밀번호 칸(type=password)과 전화번호 칸(type=tel)에서는 외부 자판을 막고 기본 자판만 띄워요.
+   기본 자판에 한국어가 없는 사람은 그 칸에서 한글을 칠 수 없고, 바뀐 기본 자판이 다음 칸까지 그대로 남기도 해요.
+   방 비밀번호 · 방장 비밀번호처럼 이 방에서만 쓰는 비밀번호는 type=text 로 두고 글자만 점으로 가려요 (styles.css 의 .secret).
+   점으로 가리기를 못 하는 브라우저는 예전처럼 password 칸이에요. 관리자 비밀번호처럼 계정 비밀번호는 그대로 password 칸이에요. */
+const MASK = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('-webkit-text-security', 'disc')
+export function secretInput(shown = false) {
+  return {
+    type: shown || MASK ? 'text' : 'password',
+    className: shown || !MASK ? 'input' : 'input secret',
+    autoComplete: 'off',
+    autoCapitalize: 'none',
+    autoCorrect: 'off',
+    spellCheck: false,
+  } as const
+}
+/** 방 번호 칸: 숫자판을 띄우되 전화번호 칸(type=tel)은 쓰지 않아요 (아이폰이 외부 자판을 막아요) */
+export const roomNumberInput = { type: 'text', inputMode: 'numeric', autoComplete: 'off', maxLength: 6 } as const
+/** 진짜 비밀번호 칸(관리자 로그인)에서 들어갈 때: 커서를 먼저 빼서 아이폰이 기본 자판을 다음 화면까지 끌고 가지 않게 */
+export const dropFocus = () => (document.activeElement as HTMLElement | null)?.blur?.()

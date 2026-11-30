@@ -12,13 +12,13 @@
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-14213d)](LICENSE)
 ![Docker](https://img.shields.io/badge/docker-compose-cf2a2a)
 ![Node](https://img.shields.io/badge/node-24-14213d)
-![Version](https://img.shields.io/badge/version-1.0.3-cf2a2a)
+![Version](https://img.shields.io/badge/version-1.0.4-cf2a2a)
 
 <img src="docs/screenshots/home-pc.png" width="820" alt="My Pick 첫 화면" />
 
 </div>
 
-> **지금 버전은 1.0.3 이에요.** 결과 아래에 잘못 뜨던 경고와 휴대폰 자판 문제를 고치고, 관리자 · 방장의 로그인 화면과 진행 화면을 새로 짰어요. 바뀐 것은 [CHANGELOG.md](CHANGELOG.md) 에 있어요.
+> **지금 버전은 1.0.4 예요.** 아이폰에서 외부 한글 자판 앱(천지인 등)이 안 뜨고 기본 자판만 뜨던 것을 고쳤어요. 1.0.3 에서는 잘못 뜨던 경고와 휴대폰 자판 문제를 고치고 관리자 · 방장 화면을 새로 짰어요. 바뀐 것은 [CHANGELOG.md](CHANGELOG.md) 에 있어요.
 
 ## 이렇게 써요
 
@@ -37,6 +37,7 @@
 **참여하는 사람**
 - 방 번호(또는 QR)만으로 참여, 새로고침해도 이어서
 - 자판이 한글로 되어 있어도 입장 코드 · 결과 확인 코드가 그대로 쳐져요
+- 아이폰에서 외부 한글 자판 앱을 써도 방 번호 · 방 비밀번호 · 방장 비밀번호를 칠 수 있어요 (한글 비밀번호도)
 - 카카오톡 · 메신저로 주소를 보내면 미리보기 그림과 소개 글이 떠요
 - PC · 휴대폰 · 태블릿 화면, 어두운 화면, 한 손 모드, 글자 크기, 쉬운 말 모드
 - 기다리는 동안 진행 상황, 조용한 손들기(누가 눌렀는지 모르게), 마감 뒤 익명으로 확인 요청 보내기
@@ -70,7 +71,7 @@
 
 ## 바로 띄우기
 
-Docker 만 있으면 돼요. [Releases](https://github.com/hatility/My-Pick/releases) 의 `my-pick-v1.0.3.zip` 을 받아 풀거나, 저장소를 받아요.
+Docker 만 있으면 돼요. [Releases](https://github.com/hatility/My-Pick/releases) 의 `my-pick-v1.0.4.zip` 을 받아 풀거나, 저장소를 받아요.
 
 ```bash
 git clone https://github.com/hatility/My-Pick.git

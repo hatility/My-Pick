@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { CircleStop, Ellipsis, Keyboard, X, ImageDown, Pause, Archive, ArrowDown, Eye, FlaskConical, Smartphone, ArrowLeft, ArrowUp, Ban, BellRing, Clock, Copy, GripVertical, SkipForward, Download, Scale, DoorClosed, DoorOpen, LogOut, MonitorUp, Pencil, Play, Plus, Printer, ShieldCheck, ShieldAlert, Square, Trash2, EyeOff, LayoutDashboard, Rows3, Flag, ChartColumn, Settings, ScrollText, UserCog } from 'lucide-react'
 import { resultCard } from './card'
-import { ask, codeInput, describe, dur, FOCUS_FIRST, tell, toast } from './ui'
+import { ask, codeInput, describe, dropFocus, dur, FOCUS_FIRST, secretInput, tell, toast } from './ui'
 import { api, type Item, type Org, type RoomState } from './api'
 import { Qr } from './Qr'
 import { Backups, MyPassword, OverviewTab, RoomLook, ScreenControl, StatsTab } from './AdminMore'
@@ -76,6 +76,7 @@ function Login({ enabled, onDone }: { enabled: boolean; onDone: () => void }) {
   }, [])
   const submit = (e: FormEvent) => {
     e.preventDefault()
+    dropFocus()
     act(() => api('/api/admin/login', 'POST', { id, password }))
   }
   const [show, setShow] = useState(false)
@@ -333,7 +334,7 @@ export function RoomForm({ defs, initial, fixedMode, host, submitLabel, onSubmit
       {host && (
         <label className="field">
           <span>방장 비밀번호 (6자 이상, 이 방을 진행할 때 써요. 잃어버리면 되찾을 수 없어요)</span>
-          <input className="input" type="password" autoComplete="new-password" maxLength={100} value={f.hostPassword ?? ''} onChange={(e) => set('hostPassword', e.target.value)} required minLength={6} />
+          <input {...secretInput()} maxLength={100} value={f.hostPassword ?? ''} onChange={(e) => set('hostPassword', e.target.value)} required minLength={6} />
         </label>
       )}
 

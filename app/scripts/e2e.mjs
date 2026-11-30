@@ -149,6 +149,9 @@ try {
   assert.equal(new URL(pc.url()).pathname, '/')
   await pc.getByText('가을 축제 준비').waitFor() // 방 번호가 주소에 있으면 바로 다음 단계
   await shot(pc, 'join-1280')
+  // 방 비밀번호 칸은 가린 글 칸 (아이폰에서 외부 한글 자판이 막히지 않게 type=text + 점으로 가리기)
+  assert.equal(await pc.getByLabel('방 비밀번호').getAttribute('type'), 'text')
+  assert.equal(await pc.getByLabel('방 비밀번호').evaluate((e) => getComputedStyle(e).getPropertyValue('-webkit-text-security')), 'disc')
   await pc.getByLabel('방 비밀번호').fill('0000')
   await pc.getByRole('button', { name: '들어가기' }).click()
   await pc.getByRole('alert').waitFor()
@@ -342,7 +345,7 @@ try {
   // 자판이 한글이어도 코드가 영문 글쇠로 쳐져요 (두벌식: 뮻ㅇ → ABCD, 겹받침 · 겹모음도), 방 번호 칸은 기기 기본 숫자판
   await checker.getByLabel(/결과 확인 코드/).fill('뮻ㅇ-2ㅘㄳ')
   assert.equal(await checker.getByLabel(/결과 확인 코드/).inputValue(), 'ABCD-2HKRT')
-  assert.equal(await pc.getByLabel('방 번호').first().getAttribute('type').catch(() => 'tel'), 'tel')
+  assert.equal(await pc.getByLabel('방 번호').first().getAttribute('inputmode').catch(() => 'numeric'), 'numeric') // 전화번호 칸(tel)은 아이폰이 외부 자판을 막아요
   await checker.getByLabel(/결과 확인 코드/).fill(proof)
   await checker.getByRole('button', { name: '확인하기' }).click()
   await checker.getByText('마감했을 때의 결과 그대로예요.').waitFor()

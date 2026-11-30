@@ -3,7 +3,7 @@
 // 방 진행 화면은 관리자 화면의 것을 그대로 써요. 기관 설정 · 기록 · 다른 방은 관리자만 볼 수 있어요.
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { LogOut } from 'lucide-react'
-import { ask, FOCUS_FIRST } from './ui'
+import { ask, FOCUS_FIRST, roomNumberInput, secretInput } from './ui'
 import { api, type Org } from './api'
 import { AdFoot, AppMark, Stamp, ThemeToggle, TopBar, LoginSide } from './parts'
 import { Err, RoomForm, RoomPage, useAct, type Defaults } from './Admin'
@@ -198,12 +198,12 @@ function HostLogin({ org, onDone }: { org: Org | null; onDone: () => void }) {
           <form className="lg-form" onSubmit={submit}>
             <label className="field">
               <span>방 번호</span>
-              <input className="input input-code" type="tel" autoComplete="off" maxLength={6} placeholder="6자리 숫자" value={room} onChange={(e) => setRoom(e.target.value.replace(/\D/g, ''))} autoFocus={FOCUS_FIRST} />
+              <input className="input input-code" {...roomNumberInput} placeholder="6자리 숫자" value={room} onChange={(e) => setRoom(e.target.value.replace(/\D/g, ''))} autoFocus={FOCUS_FIRST} />
             </label>
             <div className="field">
               <span id="lg-hpw">방장 비밀번호 (공동 진행자는 받은 비밀번호)</span>
               <span className="lg-pw">
-                <input className="input" type={show ? 'text' : 'password'} aria-labelledby="lg-hpw" autoComplete="off" maxLength={100} value={hostPassword} onChange={(e) => setHostPassword(e.target.value)} />
+                <input {...secretInput(show)} aria-labelledby="lg-hpw" maxLength={100} value={hostPassword} onChange={(e) => setHostPassword(e.target.value)} />
                 <button type="button" className="lg-eye" aria-label={show ? '입력한 글자 가리기' : '입력한 글자 보기'} aria-pressed={show} onClick={() => setShow(!show)}>
                   {show ? <EyeOff size={20} aria-hidden="true" /> : <Eye size={20} aria-hidden="true" />}
                 </button>
