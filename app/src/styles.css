@@ -1619,8 +1619,11 @@ a {
   gap: 8px;
 }
 .final li {
-  display: grid;
-  grid-template-columns: 1fr auto;
+  /* 제목과 결과를 한 줄에 놓되, 둘이 다 안 들어가면 결과가 다음 줄(오른쪽)로 내려가요:
+     여러 개 고른 주제의 결과(긴 이름 여럿)가 제목이나 결과를 한 글자씩 꺾던 것 (1.0.5). 큰 화면(.sc)은 screen.css 에서 칸 나누기 */
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 16px;
   gap: 2px 16px;
   align-items: baseline;
   padding: 12px 16px;
@@ -1632,6 +1635,20 @@ a {
   color: var(--stamp);
   font-weight: 800;
   text-align: right;
+  overflow-wrap: anywhere;
+}
+.final li > span {
+  flex: 1 1 10em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.final li > strong {
+  flex: 0 1 auto;
+  max-width: 100%;
+  margin-left: auto;
+}
+.final li > small {
+  flex-basis: 100%;
 }
 .final small {
   grid-column: 1 / -1;

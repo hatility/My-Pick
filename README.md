@@ -12,13 +12,13 @@
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-14213d)](LICENSE)
 ![Docker](https://img.shields.io/badge/docker-compose-cf2a2a)
 ![Node](https://img.shields.io/badge/node-24-14213d)
-![Version](https://img.shields.io/badge/version-1.0.4-cf2a2a)
+![Version](https://img.shields.io/badge/version-1.0.5-cf2a2a)
 
 <img src="docs/screenshots/home-pc.png" width="820" alt="My Pick 첫 화면" />
 
 </div>
 
-> **지금 버전은 1.0.4 예요.** 아이폰에서 외부 한글 자판 앱(천지인 등)이 안 뜨고 기본 자판만 뜨던 것을 고쳤어요. 1.0.3 에서는 잘못 뜨던 경고와 휴대폰 자판 문제를 고치고 관리자 · 방장 화면을 새로 짰어요. 바뀐 것은 [CHANGELOG.md](CHANGELOG.md) 에 있어요.
+> **지금 버전은 1.0.5 예요.** 휴대폰(안드로이드 크롬)으로 QR 을 찍어 방에 들어왔을 때 이상하게 보이던 화면을 고쳤어요. 바뀐 것은 [CHANGELOG.md](CHANGELOG.md) 에 있어요.
 
 ## 이렇게 써요
 
@@ -71,7 +71,7 @@
 
 ## 바로 띄우기
 
-Docker 만 있으면 돼요. [Releases](https://github.com/hatility/My-Pick/releases) 의 `my-pick-v1.0.4.zip` 을 받아 풀거나, 저장소를 받아요.
+Docker 만 있으면 돼요. [Releases](https://github.com/hatility/My-Pick/releases) 의 `my-pick-v1.0.5.zip` 을 받아 풀거나, 저장소를 받아요.
 
 ```bash
 git clone https://github.com/hatility/My-Pick.git
@@ -151,6 +151,7 @@ npm run drill:2000 -- 7  # 2000명, 무작위 사용자 (뒤의 숫자는 씨앗
 npm run drill:3000 -- 7  # 3000명으로 같은 시험
 npm run drill:attack     # 공격 59가지. 끝난 뒤 1분은 접속 주소가 잠겨요
 npm run drill:screen     # 큰 화면에 선택지 · 주제가 많을 때
+npm run drill:qr         # QR 로 들어오는 휴대폰 화면 (안드로이드 크롬 기기 8종 × 설정 4종)
 ```
 
 ## 라이선스

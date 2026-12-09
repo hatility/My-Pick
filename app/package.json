@@ -1,6 +1,6 @@
 {
   "name": "my-pick",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "My Pick — 익명으로 함께 고르는 My Pick",
   "private": true,
   "type": "module",
@@ -22,7 +22,8 @@
     "drill:2000": "node --env-file-if-exists=.env scripts/drill-2000.mjs",
     "drill:3000": "DRILL_TOTAL=3000 node --env-file-if-exists=.env scripts/drill-2000.mjs",
     "drill:attack": "node --env-file-if-exists=.env scripts/drill-attack.mjs",
-    "drill:screen": "node --env-file-if-exists=.env scripts/drill-screen.mjs"
+    "drill:screen": "node --env-file-if-exists=.env scripts/drill-screen.mjs",
+    "drill:qr": "node --env-file-if-exists=.env scripts/drill-qr.mjs"
   },
   "dependencies": {
     "lucide-react": "0.468.0",

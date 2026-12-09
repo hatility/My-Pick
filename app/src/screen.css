@@ -398,6 +398,7 @@
   width: 100%;
 }
 .sc .final li {
+  display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
 }
 .sc .final li > span,
