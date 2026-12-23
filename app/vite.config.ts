@@ -8,4 +8,6 @@ const api = { target: 'http://localhost:8788', changeOrigin: false }
 export default defineConfig({
   plugins: [react()],
   server: { proxy: { '/api': api, '/uploads': api } },
+  // 화면 조각(JS)을 미리 받지 않아요: 사파리 18 은 미리 받다 한 번 실패한 조각을 새로고침해도 다시 청하지 않아 ‘다시 불러오기’가 듣지 않아요
+  build: { modulePreload: false },
 })

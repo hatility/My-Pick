@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { Maximize } from 'lucide-react'
 import { api, type Item, type RoomState } from './api'
 import { Qr } from './Qr'
-import { useWakeLock, clock, Final, lenOf, Loading, Lost, OrgMark, Result, secondsLeft, spanOf, Stamp, ThemeToggle, TimeLeft, useLive, useTick } from './parts'
+import { useWakeLock, clock, closedOf, Final, lenOf, Loading, Lost, OrgMark, Result, secondsLeft, spanOf, Stamp, ThemeToggle, TimeLeft, useLive, useTick } from './parts'
 import './screen.css'
 
 const RING = 2 * Math.PI * 54
@@ -64,8 +64,9 @@ export function Screen({ code }: { code: string }) {
 
   const origin = s.siteUrl || location.origin
   const open = s.items.find((i) => i.status === 'open')
-  const last = [...s.items].reverse().find((i) => i.status === 'closed')
-  const done = s.items.filter((i) => i.status === 'closed').length
+  const closed = closedOf(s.items)
+  const last = closed[0]
+  const done = closed.length
   const mode = s.room.screenMode // 진행자가 고른 것: 자동 · 입장 안내 · 마지막 결과 · 공지
 
   return (
@@ -79,9 +80,12 @@ export function Screen({ code }: { code: string }) {
         <span className="sc-count">
           {s.present}명 접속{!live.online && ' (다시 연결하는 중)'}
         </span>
-        <button className="sc-full" aria-label="전체 화면" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())}>
-          <Maximize size={22} aria-hidden="true" />
-        </button>
+        {/* 아이폰은 전체 화면을 못 써서, 눌러도 아무 일이 없는 단추는 빼요 */}
+        {document.fullscreenEnabled && (
+          <button className="sc-full" aria-label="전체 화면" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())}>
+            <Maximize size={22} aria-hidden="true" />
+          </button>
+        )}
       </header>
 
       <main className="sc-main">
@@ -126,7 +130,7 @@ export function Screen({ code }: { code: string }) {
           <section className="sc-wait">
             <Stamp className="sc-stamp" />
             <h1>곧 My Pick 을 시작해요</h1>
-            <p>오른쪽 안내대로 들어와 주세요.</p>
+            <p>{s.room.locked && mode !== 'join' ? '입장이 마감됐어요. 잠시만 기다려 주세요.' : 'QR 을 찍거나 방 번호를 넣고 들어와 주세요.'}</p>
           </section>
         )}
 
@@ -238,16 +242,13 @@ export function Observe({ code }: { code: string }) {
         {s.items.some((i) => i.status === 'closed') && (
           <section className="guide-sec watch-done">
             <h2>마감된 주제</h2>
-            {s.items
-              .filter((i) => i.status === 'closed')
-              .reverse()
-              .map((it) => (
-                <article key={it.id} className="past">
-                  <h3>{it.title}</h3>
-                  <Result item={it} />
-                  {it.objections > 0 && <p className="tip">확인 요청 {it.objections}건이 들어왔어요.</p>}
-                </article>
-              ))}
+            {closedOf(s.items).map((it) => (
+              <article key={it.id} className="past">
+                <h3>{it.title}</h3>
+                <Result item={it} />
+                {it.objections > 0 && <p className="tip">확인 요청 {it.objections}건이 들어왔어요.</p>}
+              </article>
+            ))}
           </section>
         )}
         <section className="guide-sec watch-side">

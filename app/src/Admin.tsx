@@ -3,15 +3,15 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { CircleStop, Ellipsis, Keyboard, X, ImageDown, Pause, Archive, ArrowDown, Eye, FlaskConical, Smartphone, ArrowLeft, ArrowUp, Ban, BellRing, Clock, Copy, GripVertical, SkipForward, Download, Scale, DoorClosed, DoorOpen, LogOut, MonitorUp, Pencil, Play, Plus, Printer, ShieldCheck, ShieldAlert, Square, Trash2, EyeOff, LayoutDashboard, Rows3, Flag, ChartColumn, Settings, ScrollText, UserCog } from 'lucide-react'
 import { resultCard } from './card'
 import { ask, codeInput, describe, dropFocus, dur, FOCUS_FIRST, secretInput, tell, toast } from './ui'
-import { api, type Item, type Org, type RoomState } from './api'
+import { api, need, SIGNED_OUT, type Item, type Org, type RoomState } from './api'
 import { Qr } from './Qr'
 import { Backups, MyPassword, OverviewTab, RoomLook, ScreenControl, StatsTab } from './AdminMore'
-import { AdFoot, AppMark, Loading, LoginSide, Offline, Practice, shrink, Result, ThemeToggle, TimeLeft, useLive, type Live } from './parts'
+import { AdFoot, AppMark, closedOf, Loading, LoginSide, Offline, Practice, shrink, Result, ThemeToggle, TimeLeft, useLive, type Live } from './parts'
 import './admin.css'
 
 export type Defaults = { seconds: number; grace: number; maxLogoMb: number; siteUrl: string }
 type RoomRow = { id: number; code: string; title: string; mode: 'simple' | 'strict'; owner: 'admin' | 'host'; expiresAt: number | null; archived: boolean; rehearsal: boolean; liveItem: string | null; present: number; closed: boolean; joined: number; items: number }
-type RoomInput = { easy?: boolean; title: string; mode: 'simple' | 'strict'; password: string; hostPassword?: string; capacity: number; seconds: number; grace: number; closeAll: boolean; live: boolean }
+type RoomInput = { easy?: boolean; title: string; mode: 'simple' | 'strict'; password: string; clearPassword?: boolean; hostPassword?: string; capacity: number; seconds: number; grace: number; closeAll: boolean; live: boolean }
 
 /** 버튼 하나의 일: 하는 동안 잠그고, 안 되면 까닭을 보여 줘요 */
 export function useAct(after?: () => unknown) {
@@ -48,7 +48,7 @@ const printAs = (what: 'codes' | 'results' | 'minutes') => {
   print()
 }
 const BASIS = { voted: '픽한 사람', valid: '실제로 고른 사람', joined: '들어온 사람 전체' } as const
-const fmtCode = (c: string) => `${c.slice(0, 4)}-${c.slice(4)}`
+const fmtCode = (c: string) => c.replace(/[^0-9a-z]/gi, '').replace(/^(.{4})(?=.)/, '$1-') // 사람이 줄표를 넣어 적었어도 한 번만
 
 type Session = { enabled: boolean; authed: boolean; name: string | null; top: boolean; ownPass?: boolean }
 type Tab = 'home' | 'rooms' | 'reports' | 'stats' | 'org' | 'audit' | 'admins'
@@ -56,23 +56,27 @@ const when = (t: number) => new Date(t).toLocaleString('ko-KR', { month: 'long',
 
 export function Admin() {
   const [session, setSession] = useState<Session | null>(null)
-  const check = () => api('/api/admin/session').then(setSession, () => setSession({ enabled: true, authed: false, name: null, top: false }))
+  const [out, setOut] = useState(false) // 쓰던 중에 로그인이 풀렸는지 (전에는 ‘아직 방이 없어요’ 나 빈 화면이 나왔어요)
+  const check = () => need<Session>('/api/admin/session').then(setSession, () => setSession({ enabled: true, authed: false, name: null, top: false }))
   useEffect(() => {
     check()
+    const on = () => (setOut(true), check())
+    addEventListener(SIGNED_OUT, on)
+    return () => removeEventListener(SIGNED_OUT, on)
   }, [])
-  if (!session) return null
-  if (!session.authed) return <Login enabled={session.enabled} onDone={check} />
-  return <Console me={session} onLogout={() => api('/api/admin/logout', 'POST').finally(check)} />
+  if (!session) return <Loading />
+  if (!session.authed) return <Login enabled={session.enabled} out={out} onDone={check} />
+  return <Console me={session} onLogout={() => api('/api/admin/logout', 'POST').finally(() => (setOut(false), check()))} />
 }
 
-function Login({ enabled, onDone }: { enabled: boolean; onDone: () => void }) {
+function Login({ enabled, out, onDone }: { enabled: boolean; out: boolean; onDone: () => void }) {
   const [id, setId] = useState('')
   const [password, setPassword] = useState('')
   const { act, error, busy } = useAct(onDone)
   // 다른 화면과 같게 기관 이름 · 로고를 보여 줘요 (전에는 늘 ‘My Pick’ 으로 나왔어요)
   const [org, setOrg] = useState<Org | null>(null)
   useEffect(() => {
-    api<Org>('/api/org').then(setOrg, () => {})
+    need<Org>('/api/org').then(setOrg, () => {})
   }, [])
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -94,6 +98,7 @@ function Login({ enabled, onDone }: { enabled: boolean; onDone: () => void }) {
         <div className="lg-box">
           <h1>관리자 로그인</h1>
           <p className="lg-lead">운영을 맡은 사람만 들어와요.</p>
+          {out && <p className="warn">로그인이 풀렸어요. 다시 로그인해 주세요.</p>}
           {!enabled && <p className="warn">관리자 비밀번호가 아직 없어요. .env 파일의 ADMIN_PASSWORD 를 8자 이상으로 넣고 서버를 다시 띄워 주세요.</p>}
           <form className="lg-form" onSubmit={submit}>
             <label className="field">
@@ -137,8 +142,8 @@ function Console({ me, onLogout }: { me: Session; onLogout: () => void }) {
   const [org, setOrg] = useState<Org | null>(null)
   const [defs, setDefs] = useState<Defaults | null>(null)
   useEffect(() => {
-    api<Org>('/api/org').then(setOrg, () => {})
-    api<Defaults>('/api/admin/defaults').then(setDefs, () => {})
+    need<Org>('/api/org').then(setOrg, () => {})
+    need<Defaults>('/api/admin/defaults').then(setDefs, () => {})
     countReports()
   }, [])
   // 다른 관리자가 정해 준 비밀번호를 그대로 쓰고 있으면 바꾸라고 알려요 (바꾸면 사라져요)
@@ -151,7 +156,7 @@ function Console({ me, onLogout }: { me: Session; onLogout: () => void }) {
     setTab('rooms')
     history.replaceState(null, '', id ? `#room-${id}` : location.pathname)
   }
-  if (!defs) return null
+  if (!defs) return <Loading />
   return (
     <div className="ad ad-admin">
       <header className="ad-bar">
@@ -166,9 +171,9 @@ function Console({ me, onLogout }: { me: Session; onLogout: () => void }) {
         </nav>
         <span className="ad-me">{me.name}</span>
         <ThemeToggle />
-        <button className="btn btn-quiet" onClick={onLogout}>
+        <button className="btn btn-quiet" aria-label="로그아웃" onClick={onLogout}>
           <LogOut size={18} aria-hidden="true" />
-          로그아웃
+          <span className="hide-md">로그아웃</span>
         </button>
       </header>
       <main className="ad-main">
@@ -209,26 +214,46 @@ function Rooms({ defs, onOpen }: { defs: Defaults; onOpen: (id: number) => void 
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [picked, setPicked] = useState<number[]>([])
-  const load = () => api<{ rooms: RoomRow[] }>('/api/admin/rooms').then((d) => setRooms(d.rooms), () => setRooms((r) => r ?? []))
+  const load = () => api<{ rooms: RoomRow[] }>('/api/admin/rooms').then((d) => setRooms(d.rooms), () => {}) // 못 읽었으면 5초 뒤에 다시 (빈 목록으로 보이지 않게)
   const { act, error, busy } = useAct(load)
   useEffect(() => {
     load()
     const t = setInterval(load, 5000) // ‘픽 받는 중’ · 접속 인원이 바로바로 보이게
     return () => clearInterval(t)
   }, [])
-  if (!rooms) return null
+  if (!rooms) return <Loading />
   const soon = Date.now() + 2 * 86_400_000
   const match = (r: RoomRow) =>
     (filter === 'archived' ? r.archived : !r.archived) &&
     (filter === 'live' ? !!r.liveItem : filter === 'open' ? !r.closed : filter === 'closed' ? r.closed : filter === 'soon' ? !!r.expiresAt && r.expiresAt < soon : true) &&
     (!q.trim() || r.title.toLowerCase().includes(q.trim().toLowerCase()) || r.code.includes(q.trim()))
   const shown = rooms.filter(match)
-  const removeMany = async () =>
-    (await ask(`고른 방 ${picked.length}개를 지울까요?\n주제와 결과가 모두 사라져요. 마지막 결과는 ‘기록’에 남아요.`, { ok: '지우기', danger: true })) &&
+  const chosen = shown.filter((r) => picked.includes(r.id)) // 지금 보이는 것만 (찾기로 가려진 방을 모르고 지우지 않게)
+  const running = chosen.filter((r) => !r.closed)
+  const hot = chosen.filter((r) => r.liveItem).length
+  /** 고른 방마다 차례로. 하나가 안 돼도 나머지는 계속하고, 못 한 수와 까닭을 알려 줘요 */
+  const each = (list: RoomRow[], did: string, fn: (r: RoomRow) => Promise<unknown>) =>
     act(async () => {
-      for (const id of picked) await api(`/api/admin/rooms/${id}`, 'DELETE')
+      let n = 0
+      let why = ''
+      for (const r of list) await fn(r).then(() => n++, (e) => (why = (e as Error).message))
       setPicked([])
+      if (n) toast(`방 ${n}개를 ${did}`)
+      if (!why) return
+      await load()
+      throw new Error(`방 ${list.length - n}개는 하지 못했어요. ${why}`)
     })
+  const end = (r: RoomRow) => api(`/api/admin/rooms/${r.id}/close`, 'POST')
+  const endMany = async () =>
+    (await ask(`고른 방 ${running.length}개를 끝낼까요?\n${hot ? `지금 픽 받는 방 ${hot}개는 바로 마감돼요. ` : ''}더는 픽할 수 없어요. 결과는 계속 볼 수 있어요.`, { ok: '방 끝내기', danger: true })) && each(running, '끝냈어요', end)
+  const archiveMany = async () =>
+    (await ask(`고른 방 ${chosen.length}개를 보관함으로 옮길까요?\n${running.length ? `아직 끝나지 않은 방 ${running.length}개는 끝내고 옮겨요${hot ? ` (지금 픽 받는 방 ${hot}개는 바로 마감돼요)` : ''}. ` : ''}보관한 방은 자동으로 지워지지 않아요.`, { ok: '보관하기', danger: running.length > 0 })) &&
+    each(chosen, '보관했어요', async (r) => {
+      if (!r.closed) await end(r)
+      await api(`/api/admin/rooms/${r.id}/archive`, 'POST', { archived: true })
+    })
+  const removeMany = async () =>
+    (await ask(`고른 방 ${chosen.length}개를 지울까요?\n주제와 결과가 모두 사라져요. 마지막 결과는 ‘기록’에 남아요.`, { ok: '지우기', danger: true })) && each(chosen, '지웠어요', (r) => api(`/api/admin/rooms/${r.id}`, 'DELETE'))
   return (
     <>
       <div className="ad-head">
@@ -263,12 +288,24 @@ function Rooms({ defs, onOpen }: { defs: Defaults; onOpen: (id: number) => void 
           </div>
         </div>
       )}
-      {picked.length > 0 && (
+      {chosen.length > 0 && (
         <div className="bulk" role="status">
-          <span>{picked.length}개 골랐어요</span>
+          <span>{chosen.length}개 골랐어요</span>
           <button className="btn btn-small" onClick={() => setPicked([])}>
             고르기 풀기
           </button>
+          {running.length > 0 && (
+            <button className="btn btn-small" disabled={busy} onClick={endMany}>
+              <CircleStop size={16} aria-hidden="true" />
+              고른 방 끝내기
+            </button>
+          )}
+          {filter !== 'archived' && (
+            <button className="btn btn-small" disabled={busy} onClick={archiveMany}>
+              <Archive size={16} aria-hidden="true" />
+              고른 방 보관하기
+            </button>
+          )}
           <button className="btn btn-small btn-danger" disabled={busy} onClick={removeMany}>
             <Trash2 size={16} aria-hidden="true" />
             고른 방 지우기
@@ -289,7 +326,9 @@ function Rooms({ defs, onOpen }: { defs: Defaults; onOpen: (id: number) => void 
             <ul className="rooms">
               {list.map((r) => (
                 <li key={r.id} className="room-li">
-                  <input type="checkbox" aria-label={`${r.title} 고르기`} checked={picked.includes(r.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, r.id] : picked.filter((x) => x !== r.id))} />
+                  <label className="room-pick">
+                    <input type="checkbox" aria-label={`${r.title} 고르기`} checked={picked.includes(r.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, r.id] : picked.filter((x) => x !== r.id))} />
+                  </label>
                   <button className="room-row" onClick={() => onOpen(r.id)}>
                     <strong>
                       {r.liveItem && <span className="chip chip-open">픽 받는 중</span>}
@@ -313,17 +352,21 @@ function Rooms({ defs, onOpen }: { defs: Defaults; onOpen: (id: number) => void 
   )
 }
 
-export function RoomForm({ defs, initial, fixedMode, host, submitLabel, onSubmit, onCancel }: { defs: Defaults; initial?: Partial<RoomInput>; fixedMode?: boolean; host?: boolean; submitLabel: string; onSubmit: (f: RoomInput) => Promise<unknown>; onCancel?: () => void }) {
-  const [f, setF] = useState<RoomInput>({ title: '', mode: 'simple', password: '', capacity: 0, seconds: defs.seconds, grace: defs.grace, closeAll: true, live: false, ...initial })
-  const set = <K extends keyof RoomInput>(k: K, v: RoomInput[K]) => setF((x) => ({ ...x, [k]: v }))
+export function RoomForm({ defs, initial, fixedMode, hasPassword, host, submitLabel, onSubmit, onCancel }: { defs: Defaults; initial?: Partial<RoomInput>; fixedMode?: boolean; hasPassword?: boolean; host?: boolean; submitLabel: string; onSubmit: (f: RoomInput) => Promise<unknown>; onCancel?: () => void }) {
+  // 고친 칸만 들고 있어요: 손대지 않은 칸은 다른 탭 · 기기에서 바꾼 값을 따라가요 (전에는 화면을 연 때의 값으로 덮어 저장했어요)
+  const [edits, setEdits] = useState<Partial<RoomInput>>({})
+  const f: RoomInput = { title: '', mode: 'simple', password: '', capacity: 0, seconds: defs.seconds, grace: defs.grace, closeAll: true, live: false, ...initial, ...edits }
+  const set = <K extends keyof RoomInput>(k: K, v: RoomInput[K]) => setEdits((x) => ({ ...x, [k]: v }))
   const { act, error, busy } = useAct()
   const n = (v: string) => Math.max(0, Math.floor(Number(v) || 0))
+  // 비밀번호만 없애요: 이 칸들에서 고치던 다른 것은 저장하지 않아요
+  const clearPassword = async () => (await ask('방 비밀번호를 없앨까요?\n방 번호를 아는 사람은 누구나 들어올 수 있게 돼요. 이미 들어온 사람은 그대로예요.', { ok: '비밀번호 없애기' })) && act(() => onSubmit({ ...f, ...initial, password: '', clearPassword: true })).then((ok) => ok && set('password', ''))
   return (
     <form
       className="form"
       onSubmit={(e) => {
         e.preventDefault()
-        act(() => onSubmit(f))
+        act(() => onSubmit(f)).then((ok) => ok && setEdits({}))
       }}
     >
       <label className="field">
@@ -339,10 +382,17 @@ export function RoomForm({ defs, initial, fixedMode, host, submitLabel, onSubmit
       )}
 
       <div className="grid2">
-        <label className="field">
-          <span>방 비밀번호 {fixedMode ? '(바꿀 때만 적어요)' : '(없어도 돼요. 적으면 4자 이상)'}</span>
-          <input className="input" type="text" autoComplete="off" maxLength={100} value={f.password} onChange={(e) => set('password', e.target.value)} />
-        </label>
+        <div className="field">
+          <label className="field">
+            <span>방 비밀번호 {fixedMode ? (hasPassword ? '(지금 있어요. 바꿀 때만 적어요)' : '(지금 없어요. 넣으려면 4자 이상)') : '(없어도 돼요. 적으면 4자 이상)'}</span>
+            <input className="input" type="text" autoComplete="off" maxLength={100} value={f.password} onChange={(e) => set('password', e.target.value)} />
+          </label>
+          {hasPassword && (
+            <button type="button" className="link" disabled={busy} onClick={clearPassword}>
+              비밀번호 없애기
+            </button>
+          )}
+        </div>
         <TimeField label="주제 제한 시간" value={f.seconds} onChange={(v) => set('seconds', v)} />
       </div>
 
@@ -431,11 +481,18 @@ export function RoomForm({ defs, initial, fixedMode, host, submitLabel, onSubmit
   )
 }
 
+export const REOPEN = '끝낸 방을 다시 열까요?\n들어왔던 사람은 그대로 이어서 참여해요. 지난 결과는 바뀌지 않아요.'
+/** 끝낸 방 다시 열기 (방 화면 · 리모컨). 끝내기 전에 입장을 마감해 뒀으면 닫힌 채로 열려요 */
+export const reopenRoom = async (id: number) => {
+  const { locked } = await api<{ locked: boolean }>(`/api/admin/rooms/${id}/reopen`, 'POST')
+  toast(locked ? '방을 다시 열었어요. 입장은 마감된 채예요' : '방을 다시 열었어요')
+}
+
 // ── 방 하나 ───────────────────────────────────────────────
 export function RoomPage({ id, defs, onBack, onOpen, backLabel = '목록으로' }: { id: number; defs: Defaults; onBack: () => void; onOpen?: (id: number) => void; backLabel?: string }) {
   const live = useLive(
     () => api<RoomState>(`/api/admin/rooms/${id}`),
-    (s) => `/api/events?room=${s.room.code}`,
+    (s) => `/api/events?room=${s.room.code}&host=1`,
   )
   const { act, error, busy } = useAct(live.refresh)
   const [adding, setAdding] = useState(false)
@@ -463,6 +520,7 @@ export function RoomPage({ id, defs, onBack, onOpen, backLabel = '목록으로' 
       </>
     )
   const a = s.admin
+  const openRoom = onOpen ?? ((n: number) => void (location.href = `/admin#room-${n}`)) // 관리자가 방장 화면(/host)에서 만든 방은 관리자 화면에서 열어요
   const hasOpen = s.items.some((i) => i.status === 'open')
   const next = s.items.find((i) => i.status === 'draft')
   const draftIds = s.items.filter((i) => i.status === 'draft').map((i) => i.id)
@@ -484,8 +542,9 @@ export function RoomPage({ id, defs, onBack, onOpen, backLabel = '목록으로' 
   // 끌어서 순서 바꾸기: 끌던 주제를 놓은 주제 자리로 옮겨요
   const drop = (onto: number) => {
     if (dragged === null || dragged === onto) return
+    const to = draftIds.indexOf(onto) // 빼기 전의 자리: 아래로 끌면 놓은 주제 바로 다음, 위로 끌면 바로 앞이 돼요 (맨 아래로도 옮길 수 있게)
     const rest = draftIds.filter((x) => x !== dragged)
-    rest.splice(rest.indexOf(onto), 0, dragged)
+    rest.splice(to, 0, dragged)
     setDragged(null)
     act(() => api(`/api/admin/rooms/${id}/order`, 'POST', { ids: rest }))
   }
@@ -555,6 +614,11 @@ export function RoomPage({ id, defs, onBack, onOpen, backLabel = '목록으로' 
               )}
             </>
           )}
+          {s.room.closed && !a.archived && a.role !== 'cohost' && (
+            <button className="btn" disabled={busy} onClick={async () => (await ask(REOPEN, { ok: '다시 열기' })) && act(() => reopenRoom(id))}>
+              <DoorOpen size={18} aria-hidden="true" />방 다시 열기
+            </button>
+          )}
           {a.role !== 'cohost' && (
             <button data-view="set" className="btn btn-danger" disabled={busy} onClick={async () => (await ask('방을 지울까요?\n주제와 결과가 모두 사라져요. 마지막 결과는 ‘기록’에 남아요.', { ok: '지우기', danger: true })) && act(() => api(`/api/admin/rooms/${id}`, 'DELETE')).then((ok) => ok && onBack())}>
               <Trash2 size={18} aria-hidden="true" />방 지우기
@@ -584,7 +648,7 @@ export function RoomPage({ id, defs, onBack, onOpen, backLabel = '목록으로' 
               onClick={() =>
                 act(async () => {
                   const made = await api<{ id: number }>(`/api/admin/rooms/${id}/rehearse`, 'POST')
-                  if (onOpen) onOpen(made.id)
+                  if (a.role === 'admin') openRoom(made.id)
                   else location.reload() // 방장은 리허설 방으로 옮겨 가요
                 })
               }
@@ -594,7 +658,7 @@ export function RoomPage({ id, defs, onBack, onOpen, backLabel = '목록으로' 
             </button>
           )}
           {a.role === 'admin' && (
-            <button data-view="set" className="btn" disabled={busy} onClick={() => act(async () => onOpen?.((await api<{ id: number }>(`/api/admin/rooms/${id}/clone`, 'POST')).id))}>
+            <button data-view="set" className="btn" disabled={busy} onClick={() => act(async () => openRoom((await api<{ id: number }>(`/api/admin/rooms/${id}/clone`, 'POST')).id))}>
               <Copy size={18} aria-hidden="true" />방 복제
             </button>
           )}
@@ -726,7 +790,7 @@ export function RoomPage({ id, defs, onBack, onOpen, backLabel = '목록으로' 
         {s.items.length === 0 && !adding && <p className="empty">주제를 더하고 ‘픽 열기’를 누르면 바로 시작돼요. 주제는 한 번에 하나씩 열려요.</p>}
         <ol className="items">
           {s.items.map((it) => (
-            <ItemCard key={it.id} item={it} state={s} canOpen={!hasOpen && !s.room.closed} refresh={live.refresh} drag={draftIds.length > 1 && it.status === 'draft' ? { start: () => setDragged(it.id), drop: () => drop(it.id), on: dragged === it.id } : undefined} />
+            <ItemCard key={it.id} item={it} state={s} canOpen={!hasOpen && !s.room.closed} refresh={live.refresh} drag={draftIds.length > 1 && it.status === 'draft' ? { can: !busy, start: () => setDragged(it.id), drop: () => drop(it.id), end: () => setDragged(null), on: dragged === it.id } : undefined} />
           ))}
         </ol>
         {adding && (
@@ -761,11 +825,13 @@ export function RoomPage({ id, defs, onBack, onOpen, backLabel = '목록으로' 
           <RoomForm
             defs={defs}
             fixedMode
+            hasPassword={s.room.needPass}
             initial={{ title: s.room.title, mode: s.room.mode, capacity: a.capacity, seconds: a.seconds, grace: a.grace, closeAll: a.closeAll, live: s.room.live, easy: s.room.easy }}
             submitLabel="설정 저장"
             onSubmit={async (f) => {
               await api(`/api/admin/rooms/${id}`, 'PUT', f)
               await live.refresh()
+              toast(f.clearPassword ? '방 비밀번호를 없앴어요' : '방 설정을 저장했어요')
             }}
           />
         </details>
@@ -776,13 +842,14 @@ export function RoomPage({ id, defs, onBack, onOpen, backLabel = '목록으로' 
 }
 
 
-function ItemCard({ item, state, canOpen, refresh, drag }: { item: Item; state: Live; canOpen: boolean; refresh: () => unknown; drag?: { start: () => void; drop: () => void; on: boolean } }) {
+function ItemCard({ item, state, canOpen, refresh, drag }: { item: Item; state: Live; canOpen: boolean; refresh: () => unknown; drag?: { can: boolean; start: () => void; drop: () => void; end: () => void; on: boolean } }) {
   const { act, error, busy } = useAct(refresh)
   const [editing, setEditing] = useState(false)
   const [at, setAt] = useState('')
   const [until, setUntil] = useState('')
   const schedule = (plan: { at?: number | null; closeAt?: number | null }) => act(() => api(`/api/admin/items/${item.id}/schedule`, 'POST', plan))
   const call = (path: string, method = 'POST') => act(() => api(`/api/admin/items/${item.id}${path}`, method))
+  const now = Date.now() + state.skew
   const top = Math.max(0, ...item.options.map((o) => o.votes ?? 0))
   const tied = item.status === 'closed' && top > 0 && item.options.filter((o) => o.votes === top).length > 1
 
@@ -806,10 +873,11 @@ function ItemCard({ item, state, canOpen, refresh, drag }: { item: Item; state: 
   return (
     <li
       className={`item item-${item.status}${drag?.on ? ' item-dragging' : ''}`}
-      draggable={!!drag}
+      draggable={!!drag?.can} // 옮긴 것을 저장하는 동안에는 새로 끌지 않아요: 옛 순서로 덮으면 먼저 옮긴 것이 없던 일이 돼요
       onDragStart={drag?.start}
       onDragOver={drag ? (e) => e.preventDefault() : undefined}
       onDrop={drag?.drop}
+      onDragEnd={drag?.end}
     >
       <div className="item-head">
         {drag && <GripVertical className="grip" size={18} aria-label="끌어서 순서 바꾸기" />}
@@ -863,7 +931,8 @@ function ItemCard({ item, state, canOpen, refresh, drag }: { item: Item; state: 
             <p className="sched">
               <Clock size={18} aria-hidden="true" />
               <span>
-                {item.openAt ? `${when(item.openAt)}에 저절로 열려요.` : '직접 열어요.'} {item.closeAt ? `${when(item.closeAt)}에 저절로 마감돼요.` : ''}
+                {!item.openAt ? '직접 열어요.' : item.openAt > now ? `${when(item.openAt)}에 저절로 열려요.` : '여는 때가 지났어요. 앞 주제가 마감되고 최소 참여 인원이 모이면 바로 열려요.'}{' '}
+                {!item.closeAt ? '' : item.closeAt > now ? `${when(item.closeAt)}에 저절로 마감돼요.` : '마감 때도 지나서, 열면 직접 마감하거나 모두 픽할 때 마감돼요.'}
               </span>
               <button className="link" disabled={busy} onClick={() => schedule({ at: null, closeAt: null })}>
                 예약 취소
@@ -968,9 +1037,20 @@ function ItemCard({ item, state, canOpen, refresh, drag }: { item: Item; state: 
 /** 진행자 메모: 진행자만 보는 한마디. 칸을 벗어나면 저절로 저장돼요. */
 function Memo({ item }: { item: Item }) {
   const [text, setText] = useState(item.memo ?? '')
+  const kept = useRef<string | null>(text) // 서버에 저장된 글 (item.memo 는 다시 읽을 때까지 옛 글이라, 적었다가 바로 지우면 지운 것이 저장되지 않았어요)
+  const turn = useRef(Promise.resolve()) // 저장은 한 번에 하나씩: 둘이 같이 나가면 뒤바뀌어 닿아 지운 글이 남을 수 있어요
   const save = () => {
-    if (text === (item.memo ?? '')) return
-    api(`/api/admin/items/${item.id}/memo`, 'POST', { memo: text }).then(() => toast('메모를 저장했어요'), () => {})
+    turn.current = turn.current.then(async () => {
+      if (text === kept.current) return
+      try {
+        await api(`/api/admin/items/${item.id}/memo`, 'POST', { memo: text })
+        kept.current = text
+        toast('메모를 저장했어요')
+      } catch (e) {
+        kept.current = null // 닿았는지 알 수 없어요: 칸을 다시 벗어나면 꼭 한 번 더 저장해요
+        toast(`메모를 저장하지 못했어요. ${(e as Error).message}`)
+      }
+    })
   }
   return (
     <details className="memo no-print" open={!!item.memo}>
@@ -984,7 +1064,9 @@ type ItemInput = { title: string; note: string; options: string[]; maxPick: numb
 /** 제한 시간: 자주 쓰는 길이에서 고르고, 없으면 ‘직접 적기’로 초를 적어요 */
 const TIMES: [number, string][] = [[30, '30초'], [60, '1분'], [120, '2분'], [180, '3분'], [300, '5분'], [600, '10분'], [0, '제한 없음']]
 function TimeField({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
-  const [own, setOwn] = useState(!TIMES.some(([t]) => t === value))
+  const known = TIMES.some(([t]) => t === value)
+  const [typing, setOwn] = useState(!known)
+  const own = typing || !known
   return (
     <div className="field">
       <label htmlFor={`time-${label}`}>
@@ -1083,7 +1165,7 @@ function OptionsEditor({ list, onChange }: { list: string[]; onChange: (l: strin
           </li>
         ))}
       </ol>
-      {twice && <p className="error">‘{twice}’ 이(가) 두 번 있어요. 하나는 빼 주세요.</p>}
+      {twice && <p className="error">‘{twice}’ 선택지가 두 번 있어요. 하나는 빼 주세요.</p>}
       <div className="actions actions-start">
         <button type="button" className="btn btn-small" disabled={list.length >= MAX_OPTIONS} onClick={() => put(list.length, [''])}>
           <Plus size={18} aria-hidden="true" />
@@ -1232,7 +1314,7 @@ function Templates({ roomId, items, server, refresh }: { roomId: number; items: 
   const { act, error, busy } = useAct()
   const reload = () => api<{ bundles: Bundle[] }>('/api/admin/bundles').then((d) => setList(d.bundles))
   useEffect(() => {
-    if (server) reload().catch(() => {})
+    if (server) need<{ bundles: Bundle[] }>('/api/admin/bundles').then((d) => setList(d.bundles), () => {})
   }, [server])
   const keepLocal = (next: Bundle[]) => {
     setList(next)
@@ -1358,7 +1440,7 @@ function Minutes({ s }: { s: Live }) {
         <div>
           <dt>일시</dt>
           <dd>
-            {when(closed[0].openedAt)} ~ {when(closed.at(-1)!.closedAt)}
+            {when(Math.min(...closed.map((i) => i.openedAt ?? Infinity)))} ~ {when(closedOf(closed)[0].closedAt)}
           </dd>
         </div>
         <div>
@@ -1407,7 +1489,7 @@ function Minutes({ s }: { s: Live }) {
               {it.outcome && (
                 <strong>
                   {' '}
-                  통과 여부: {it.outcome === 'pass' ? '통과' : '통과 못 함'} (‘{it.options[0]?.label}’이 {BASIS[it.basis]}의 {it.rule === 'majority' ? '절반을 넘으면' : '3분의 2 이상이면'} 통과)
+                  통과 여부: {it.outcome === 'pass' ? '통과' : '통과 못 함'} (‘{it.options[0]?.label}’ 쪽이 {BASIS[it.basis]}의 {it.rule === 'majority' ? '절반을 넘으면' : '3분의 2 이상이면'} 통과)
                 </strong>
               )}
             </p>
@@ -1596,7 +1678,7 @@ function Cohost({ roomId, has, refresh }: { roomId: number; has: boolean; refres
     act(() => api(`/api/admin/rooms/${roomId}/cohost`, 'POST', { password: pw })).then((ok) => {
       if (!ok) return
       setPassword('')
-      setNote(pw ? '공동 진행자 비밀번호를 정했어요. 방 번호와 함께 알려 주세요.' : '공동 진행자를 없앴어요. 들어와 있던 공동 진행자는 바로 끊겨요.')
+      setNote(!pw ? '공동 진행자를 없앴어요. 들어와 있던 공동 진행자는 바로 끊겨요.' : has ? '비밀번호를 바꿨어요. 예전 비밀번호로 들어와 있던 공동 진행자는 바로 끊기니, 새 비밀번호를 알려 주세요.' : '공동 진행자 비밀번호를 정했어요. 방 번호와 함께 알려 주세요.')
     })
   return (
     <details className="card no-print">
@@ -1639,12 +1721,12 @@ function ReportsTab({ onOpen, onChange }: { onOpen: (id: number) => void; onChan
     })
   const { act, error, busy } = useAct(load)
   useEffect(() => {
-    api<ReportData>('/api/admin/reports').then((d) => {
+    need<ReportData>('/api/admin/reports').then((d) => {
       setData(d)
       setBanned(d.banned)
     }, () => {})
   }, [])
-  if (!data) return null
+  if (!data) return <Loading />
   return (
     <>
       <div className="ad-head">
@@ -1775,9 +1857,9 @@ function AdminsTab() {
   const load = () => api<{ top: string; admins: AdminRow[] }>('/api/admin/admins').then(setData)
   const { act, error, busy } = useAct(load)
   useEffect(() => {
-    load().catch(() => {})
+    need<{ top: string; admins: AdminRow[] }>('/api/admin/admins').then(setData, () => {})
   }, [])
-  if (!data) return null
+  if (!data) return <Loading />
   return (
     <>
       <div className="ad-head">
@@ -1864,10 +1946,14 @@ function AuditTab() {
   // 찾는 말 · 날짜를 주소 꼬리로 (내려받기도 같은 조건으로 받아요)
   const query = new URLSearchParams({ q: q.trim(), ...(from ? { from: String(new Date(from + 'T00:00:00').getTime()) } : {}), ...(to ? { to: String(new Date(to + 'T23:59:59').getTime()) } : {}) }).toString()
   useEffect(() => {
-    const t = setTimeout(() => api(`/api/admin/audit?${query}`).then(setData, () => {}), 250) // 치는 동안에는 잠깐 기다려요
-    return () => clearTimeout(t)
+    let on = true // 찾는 말을 바꿨으면 앞에 물은 답은 버려요
+    const t = setTimeout(() => need<NonNullable<typeof data>>(`/api/admin/audit?${query}`).then((d) => on && setData(d), () => {}), 250) // 치는 동안에는 잠깐 기다려요
+    return () => {
+      on = false
+      clearTimeout(t)
+    }
   }, [query])
-  if (!data) return null
+  if (!data) return <Loading />
   return (
     <>
       <div className="ad-head">
@@ -1917,7 +2003,7 @@ function AuditTab() {
         </section>
       )}
       <div className="finder">
-        <input className="input" type="search" placeholder="한 일 · 사람 · 방 이름으로 찾기 (예: 방 지움, teacher)" aria-label="기록 찾기" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="input" type="search" placeholder="한 일 · 사람 · 방 이름으로 찾기 (예: 방 지움)" aria-label="기록 찾기" value={q} onChange={(e) => setQ(e.target.value)} />
         <label className="field field-inline">
           <span>부터</span>
           <input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />

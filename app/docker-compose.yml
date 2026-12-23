@@ -9,7 +9,7 @@ name: my-pick
 services:
   web:
     build: .
-    image: my-pick:1.0.5
+    image: my-pick:1.1.0
     ports:
       - "${PORT:-8082}:8080"
     env_file:

@@ -1,7 +1,7 @@
 // 큰 화면: 선택지가 많을 때 주제가 가려지는지 (진행 중 · 결과, 실시간 공개 방 포함). 인자: 사진 앞머리
 import { chromium } from 'playwright-core'
 const base = process.env.DRILL_URL || 'http://localhost:8082', tag = process.argv[2] || '전'
-const out = '../docs/스크린샷/1.0.1'
+const out = `../docs/스크린샷/${process.env.npm_package_version || '큰 화면 시험'}`
 import { mkdirSync } from 'node:fs'; mkdirSync(out, { recursive: true })
 const H = { 'X-Requested-With': 'mypick', 'Content-Type': 'application/json' }
 const call = async (c, m, p, b) => { const r = await fetch(base + p, { method: m, headers: { ...(m === 'GET' ? {} : H), cookie: c || '' }, body: b ? JSON.stringify(b) : undefined }); const s = r.headers.get('set-cookie'); return { status: r.status, data: await r.json().catch(() => null), cookie: s ? s.split(';')[0] : c } }

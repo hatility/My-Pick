@@ -10,6 +10,8 @@ export type Item = {
   practice: boolean
   outcome: 'pass' | 'fail' | null
   seconds: number
+  /** 진행 중에 더 늘린 시간(초) */
+  extra: number
   status: 'draft' | 'open' | 'closed'
   closesAt: number | null
   /** 쉬어 가는 중인지, 그때 남아 있던 시간(밀리초) */
@@ -73,6 +75,8 @@ export class ApiError extends Error {
   }
 }
 
+export const SIGNED_OUT = 'mypick-signed-out'
+
 /** 상태를 바꾸는 요청에는 서버가 확인하는 머리글을 붙여요 (다른 사이트가 흉내 내지 못하게) */
 export async function api<T = any>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const raw = body instanceof Blob
@@ -88,6 +92,21 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown)
     throw new ApiError(0, '서버에 닿지 않아요. 인터넷 연결을 확인해 주세요.')
   }
   const data = await res.json().catch(() => null)
+  // 진행하던 중에 로그인이 풀렸으면 화면(관리자 · 방장)에 알려 로그인 칸을 다시 보여 줘요. 다른 로그인(방장 · 다른 방)이 남아 있으면 403 이 와요
+  if ((res.status === 401 || res.status === 403) && path.startsWith('/api/admin/') && path !== '/api/admin/login') dispatchEvent(new Event(SIGNED_OUT))
   if (!res.ok) throw new ApiError(res.status, data?.error ?? '문제가 생겼어요. 잠시 뒤에 다시 해 주세요.')
   return data as T
+}
+
+/** 답이 없으면 화면을 그릴 수 없는 첫 읽기: 서버에 닿지 않거나 서버가 잠깐 아프면 3초마다 다시 물어요 (빈 화면 · ‘아직 없어요’ 로 잘못 보이지 않게) */
+export async function need<T = any>(path: string): Promise<T> {
+  for (;;) {
+    try {
+      return await api<T>(path)
+    } catch (e) {
+      const { status } = e as ApiError
+      if (status > 0 && status < 500) throw e
+      await new Promise((r) => setTimeout(r, 3000))
+    }
+  }
 }

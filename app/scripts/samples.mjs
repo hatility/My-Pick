@@ -5,7 +5,7 @@
 // 예시용 방과 로고는 끝나면 지워요.
 import { chromium } from 'playwright-core'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 
 const base = process.argv[2] || 'http://localhost:8082'
@@ -296,8 +296,9 @@ try {
 
   writeFileSync(
     `${out}/사진 목록.md`,
-    `# My Pick 예시 사진\n\n1.0.0 을 실제로 띄워 찍은 화면이에요. ‘가을 축제 준비’ 방에 27명이 들어와 주제 두 개를 픽하는 장면이고, 이름과 숫자는 모두 지어낸 예시예요.\n\n| 사진 | 설명 |\n|---|---|\n${list.map(([f, c]) => `| ${f.replace(/\.png$/, '')} | ${c} |`).join('\n')}\n`,
+    `# My Pick 예시 사진\n\n${JSON.parse(readFileSync('package.json', 'utf8')).version} 을 실제로 띄워 찍은 화면이에요. ‘가을 축제 준비’ 방에 27명이 들어와 주제 두 개를 픽하는 장면이고, 이름과 숫자는 모두 지어낸 예시예요.\n\n| 사진 | 설명 |\n|---|---|\n${list.map(([f, c]) => `| ${f.replace(/\.png$/, '')} | ${c} |`).join('\n')}\n`,
   )
+  rmSync('../docs/My Pick 예시 사진.zip', { force: true }) // zip 은 덧붙이기만 해서, 지우지 않으면 이름이 바뀐 옛 사진이 남아요
   execFileSync('zip', ['-qr', '../My Pick 예시 사진.zip', '.', '-x', '*.DS_Store'], { cwd: out })
   console.log(`\n✓ 사진 ${list.length}장을 만들었어요: ${out} (묶음: ../docs/My Pick 예시 사진.zip)`)
 } catch (e) {

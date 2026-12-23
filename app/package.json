@@ -1,6 +1,6 @@
 {
   "name": "my-pick",
-  "version": "1.0.5",
+  "version": "1.1.0",
   "description": "My Pick — 익명으로 함께 고르는 My Pick",
   "private": true,
   "type": "module",
@@ -12,7 +12,7 @@
     "build": "tsc --noEmit && vite build",
     "test": "node --disable-warning=ExperimentalWarning scripts/check.mjs",
     "start": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env server.mjs",
-    "e2e": "node --env-file-if-exists=.env scripts/e2e.mjs",
+    "e2e": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env scripts/e2e.mjs",
     "load": "node --env-file-if-exists=.env scripts/load.mjs",
     "samples": "node --env-file-if-exists=.env scripts/samples.mjs",
     "og": "node scripts/og.mjs",

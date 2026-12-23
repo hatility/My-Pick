@@ -1,5 +1,6 @@
 // QR 로 들어오는 휴대폰 화면 깊은 점검 (안드로이드 크롬 기준) — 도커를 켠 뒤: npm run drill:qr
 //   큰 화면의 QR 주소(/?room=…)로 들어와서 기다림 · 픽 카드 · 확인 창 · 멈춤 · 결과 · 끝난 방까지, 기기 8종 × 설정 4종으로 모든 상태를 재요.
+//   다른 방에 들어가 있던 휴대폰이 새 QR 을 찍었을 때도 봐요. 기기끼리는 서로 상관이 없어서 함께 돌려요.
 //   재는 것: 옆으로 넘침 · 화면 끝에 잘린 단추 · 고정된 줄(머리 · 아래 단추)에 가려 끝까지 내려도 안 보이는 것 · 겹친 단추 ·
 //            말줄임 없이 잘린 글 · 칸 밖으로 삐져나온 글 · 단추보다 긴 글자 · 한 글자씩 꺾인 글 · 너무 작은 글자 · 작은 누를 곳 ·
 //            글자 대비 · 깨진 그림 · 고정된 줄이 화면을 너무 많이 차지함 · 들어오자마자 중요한 글이 가려짐 · 콘솔 오류 · 실패한 요청
@@ -245,18 +246,20 @@ try {
     const state = { at: 'QR 입장' }
     const nm = `${dn} · ${vn}`
     watch(p, nm, state)
-    ctxs.push({ p, nm, state, keep: vn === '보통' && (dk === 'g360' || dk === 'p412') })
+    ctxs.push({ dk, p, nm, state, keep: vn === '보통' && (dk === 'g360' || dk === 'p412') })
   }
   const each = async (label, fn) => {
-    for (const c of ctxs) {
-      c.state.at = label
-      try {
-        if (fn) await fn(c.p, c)
-        await look(c.p, label, c.nm, c.keep)
-      } catch (e) {
-        add('err', `${c.nm} · ${label}`, [`점검 도구가 이 화면에서 멈춤: ${e.message.split('\n')[0].slice(0, 120)}`])
+    await Promise.all(DEVS.map(async ([dk]) => {
+      for (const c of ctxs.filter((c) => c.dk === dk)) {
+        c.state.at = label
+        try {
+          if (fn) await fn(c.p, c)
+          await look(c.p, label, c.nm, c.keep)
+        } catch (e) {
+          add('err', `${c.nm} · ${label}`, [`점검 도구가 이 화면에서 멈춤: ${e.message.split('\n')[0].slice(0, 120)}`])
+        }
       }
-    }
+    }))
     console.log(`  ✓ ${label}`)
   }
   console.log(`■ 보통 방 (QR 로 들어옴) · 휴대폰 ${ctxs.length}대`)
@@ -311,11 +314,16 @@ try {
   await act((await items(R5))[0].id, 'open')
   const R6 = await makeRoom({ title: '입장 마감된 방', mode: 'simple' })
   await call(admin, 'POST', `${R6.path}/lock`, { locked: true })
+  const R7 = await makeRoom({ title: '이름을띄어쓰기없이아주길게적은방에들어가있던휴대폰이새로운방의네모난그림을찍었을때어떻게보이는지확인하는방이에요', mode: 'simple' })
   let ci = 1
-  for (const [dk, [dn, dopt]] of DEVS) for (const [vn, v] of VARIANTS.slice(0, ['g360', 's320', 'land'].includes(dk) ? 4 : 1)) {
+  // 넷씩 함께: 더 많이 돌리면 1분 안에 틀린 비밀번호가 몰려 한 주소 잠금(50번)에 걸려요
+  const jobs = DEVS.flatMap(([dk, [dn, dopt]]) => VARIANTS.slice(0, ['g360', 's320', 'land'].includes(dk) ? 4 : 1).map(([vn, v]) => [dk, dn, dopt, vn, v]))
+  const work = async () => { for (let j = jobs.shift(); j; j = jobs.shift()) await visit(...j) }
+  const visit = async (dk, dn, dopt, vn, v) => {
     const nm = `${dn} · ${vn}`, keep = vn === '보통' && (dk === 'g360' || dk === 'p412')
     const ctx = await open(dopt, v)
     const state = { at: '' }
+    const fresh = () => ctx.clearCookies({ name: 'mp_voter' }) // 방에 들어간 적만 지워요 (기기 표시까지 지우면 틀린 횟수가 한 주소로 모여 잠겨요)
     const go = async (label, url, fn) => {
       const p = await ctx.newPage()
       watch(p, nm, state)
@@ -324,6 +332,7 @@ try {
         await p.goto(base + url, { waitUntil: 'networkidle' })
         await p.waitForTimeout(900)
         if (fn) await fn(p)
+        if (await p.getByText('너무 많이 틀렸어요').count()) throw new Error('잠겨서 이 화면을 보지 못했어요')
         await look(p, label, nm, keep)
       } catch (e) {
         add('err', `${nm} · ${label}`, [`점검 도구가 이 화면에서 멈춤: ${e.message.split('\n')[0].slice(0, 120)}`])
@@ -333,19 +342,22 @@ try {
     await go('20 QR · 비밀번호 묻기', `/?room=${R2.code}`)
     await go('21 QR · 비밀번호 틀림', `/?room=${R2.code}`, async (p) => { await p.getByLabel('방 비밀번호').fill('틀린비번'); await p.getByRole('button', { name: /들어가기/ }).click(); await p.waitForTimeout(700) })
     await go('22 QR · 입장 코드로 바로 들어옴', `/?room=${R3.code}&code=${codes[ci++]}`)
-    await ctx.clearCookies()
+    await fresh()
     await go('23 QR · 이미 쓴 입장 코드', `/?room=${R3.code}&code=${codes[1]}`)
-    await ctx.clearCookies()
+    await fresh()
     await go('24 QR · 실시간 공개 픽 카드', `/?room=${R4.code}`)
-    await ctx.clearCookies()
+    await fresh()
     await go('25 QR · 쉬운 말 픽 카드', `/?room=${R5.code}`)
-    await ctx.clearCookies()
+    await fresh()
     await go('26 QR · 입장 마감된 방', `/?room=${R6.code}`)
     await go('27 QR · 없는 방 번호', `/?room=000000`)
     await go('28 QR · 망가진 주소', `/?room=12ab`)
+    await go('29 QR · 다른 방에 들어가 있던 휴대폰', `/?room=${R7.code}`, async (p) => { await p.goto(`${base}/?room=${R2.code}`, { waitUntil: 'networkidle' }); await p.getByText('새로 찍은 방으로 옮길까요').waitFor() })
+    await go('30 QR · 새 방으로 옮기다 비밀번호', `/?room=${R2.code}`, async (p) => { await p.getByRole('button', { name: '새 방으로 옮기기' }).click(); await p.getByLabel('방 비밀번호').waitFor(); await p.getByText('방으로 돌아가기').waitFor() })
     await ctx.close()
     console.log(`  ✓ ${nm}`)
   }
+  await Promise.all([work(), work(), work(), work()])
 } finally {
   await b.close()
   for (const id of rooms) await call(admin, 'DELETE', `/api/admin/rooms/${id}`)

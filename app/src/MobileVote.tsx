@@ -1,8 +1,8 @@
 // 픽 화면 (/m — 휴대폰 · 태블릿). 한 줄로 쌓고, 누르는 곳을 크게, 버튼은 엄지가 닿는 아래쪽에.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Hand } from 'lucide-react'
 import { HeroArt } from './art'
-import { Agenda, Current, Hands, TextSize, useEasy, useWakeLock, HomeFoot, HostDoor, JoinForm, Loading, ViewSwitch, Offline, OrgMark, Past, PRIVACY, ReportLink, TopBar, useVoter } from './parts'
+import { Agenda, Current, Hands, TextSize, useEasy, useWakeLock, HomeFoot, HostDoor, Enter, fromOtherQr, Loading, ViewSwitch, Offline, OrgMark, Past, PRIVACY, ReportLink, TopBar, useVoter } from './parts'
 import './mobile.css'
 
 export function MobileVote() {
@@ -41,9 +41,10 @@ export function MobileVote() {
     const t = setTimeout(() => setHandTip(false), 7000)
     return () => clearTimeout(t)
   }, [inRoom, wide])
+  const past = useRef<HTMLDetailsElement>(null)
   if (!v.ready) return <Loading />
 
-  if (!v.state)
+  if (!v.state || fromOtherQr(v.state))
     return (
       <div className="m m-home">
         <TopBar org={v.org}>
@@ -61,7 +62,7 @@ export function MobileVote() {
           <p className="m-lead">방 번호만 넣으면 바로 참여해요. 가입도, 앱 설치도 필요 없어요.</p>
           <section className="hero-card" aria-labelledby="join-title">
             <h2 id="join-title">방 들어가기</h2>
-            <JoinForm onJoined={v.refresh} />
+            <Enter now={v.state} onDone={v.refresh} />
           </section>
           <p className="privacy">{PRIVACY}</p>
           <HostDoor org={v.org} />
@@ -127,13 +128,14 @@ export function MobileVote() {
             {closed === 0 && <p className="tip">주제가 마감되면 결과가 여기에 쌓여요.</p>}
           </section>
           {closed > 0 && (
-            <details className="m-past" open={wide || s.room.closed || !s.items.some((i) => i.status === 'open')}>
+            // 새 주제가 열리면 접지만, 여기에서 확인 요청을 쓰고 있으면 그대로 둬요
+            <details ref={past} className="m-past" open={wide || s.room.closed || !s.items.some((i) => i.status === 'open') || past.current?.contains(document.activeElement)}>
               <summary>지난 주제 {closed}개</summary>
               <Past items={s.items} skew={s.skew} refresh={v.refresh} />
             </details>
           )}
           <p className="privacy">{PRIVACY}</p>
-          <ReportLink />
+          <ReportLink key={s.room.code} />
           <p className="view-switch">
             <a href="/guide#join" target="_blank" rel="noopener">
               가이드

@@ -94,9 +94,13 @@
 }
 .grid2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 16px;
   align-items: end;
+}
+/* 한쪽 칸에만 버튼이 더 있으면(비밀번호 없애기) 위를 맞춰요 */
+.grid2:has(.link) {
+  align-items: start;
 }
 .choice {
   display: grid;
@@ -294,7 +298,7 @@ textarea.input {
 /* 입장 코드 */
 .codes {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
   gap: 8px;
 }
 .codes li {
@@ -408,6 +412,9 @@ textarea.input {
     padding: 0;
     border: 0;
   }
+  .ad-main {
+    padding-right: 6px; /* 종이 폭은 소수라 올림돼요. 0 이면 표 · 코드 칸의 오른쪽 선이 잘려요 */
+  }
   .item {
     break-inside: avoid;
     margin-bottom: 12px;
@@ -419,7 +426,8 @@ textarea.input {
     display: none !important;
   }
   /* 회의록: 회의록만 */
-  body[data-print='minutes'] .room > :not(.minutes) {
+  body[data-print='minutes'] .room > :not(.minutes),
+  body[data-print='minutes'] .ad-foot {
     display: none !important;
   }
   body[data-print='minutes'] .minutes {
@@ -428,7 +436,8 @@ textarea.input {
   /* 입장 코드: 아직 안 쓴 코드만 */
   body[data-print='codes'] .room > :not(:has(.print-area)),
   body[data-print='codes'] .card:has(.print-area) > :not(.print-area),
-  body[data-print='codes'] .code-used {
+  body[data-print='codes'] .code-used,
+  body[data-print='codes'] .ad-foot {
     display: none !important;
   }
   .codes {
@@ -482,9 +491,6 @@ textarea.input {
 .btn-icon {
   width: 48px;
   padding: 0;
-}
-select.input {
-  appearance: auto;
 }
 .room-group {
   display: grid;
@@ -800,14 +806,19 @@ p.sched {
   border-top: 1px solid var(--line);
 }
 .status > div {
-  display: grid;
-  grid-template-columns: 9em 1fr;
-  gap: 12px;
+  display: flex;
+  flex-wrap: wrap; /* 좁거나 글자를 키운 휴대폰에서는 값이 이름 아래로 */
+  gap: 2px 12px;
   padding: 10px 0;
   border-bottom: 1px solid var(--line);
 }
 .status dt {
+  flex: 0 0 9em;
   color: var(--mute);
+}
+.status dd {
+  flex: 1 1 10em;
+  min-width: 0;
 }
 .status .bad {
   color: var(--stamp-text);
@@ -835,6 +846,9 @@ p.sched {
   color: var(--mute);
   font-variant-numeric: tabular-nums;
 }
+.chart figcaption > :nth-child(odd) {
+  white-space: nowrap; /* 날짜가 한 글자씩 꺾이지 않게 */
+}
 .table {
   width: 100%;
   border-collapse: collapse;
@@ -845,6 +859,7 @@ p.sched {
   padding: 10px 12px;
   border-bottom: 1px solid var(--line);
   text-align: right;
+  white-space: nowrap; /* 휴대폰에서 숫자가 한 자씩 세로로 꺾이지 않게 */
 }
 .table th:first-child {
   text-align: left;
@@ -921,10 +936,14 @@ p.sched {
   align-items: center;
   gap: 6px;
 }
-.room-li > input {
-  width: 22px;
-  height: 22px;
-  accent-color: var(--ink);
+/* 상자는 작아도 누를 곳은 줄 높이 · 44px 너비로 (옆의 방이 잘못 열리지 않게) */
+.room-pick {
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  margin-left: -8px;
+  cursor: pointer;
 }
 .room-row .chip {
   margin-right: 8px;
@@ -1015,9 +1034,16 @@ p.sched {
   box-shadow: none;
 }
 @media (max-width: 600px) {
-  .menu-list {
-    left: 0;
-    right: auto;
+  /* 단추가 아니라 카드 오른쪽 끝에 맞춰요: 단추에 맞추면 오른쪽에 있는 단추의 차림표가 화면 밖으로 나가요 */
+  .menu {
+    position: static;
+  }
+  .menu-list,
+  .menu-left .menu-list {
+    top: auto;
+    left: auto;
+    right: 14px;
+    margin-top: 6px;
   }
   .ad-bar .hide-sm {
     display: none;
@@ -1199,8 +1225,8 @@ p.sched {
   font-weight: 700;
 }
 
-/* ── 휴대폰: 관리자 메뉴는 아래쪽 줄로 ── */
-@media (max-width: 720px) {
+/* ── 휴대폰: 관리자 메뉴는 아래쪽 줄로 (screen: A4 세로도 720px 아래라, 종이에는 메뉴 자리를 비우지 않게) ── */
+@media screen and (max-width: 720px) {
   .ad-bar .ad-tabs {
     position: fixed;
     left: 0;
@@ -1229,6 +1255,7 @@ p.sched {
 /* ── 방 화면을 셋으로: 진행 · 준비 · 설정 (data-show 가 고른 것만 보여요) ── */
 .room {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
 }
 .view {
@@ -1249,6 +1276,9 @@ p.sched {
 @media print {
   .view[data-view] {
     display: contents !important;
+  }
+  .card {
+    box-shadow: none; /* 종이에는 회색 띠로 찍혀요 */
   }
 }
 
@@ -1338,9 +1368,10 @@ p.sched {
   min-height: 44px;
   align-items: center;
 }
-.room-li > input {
+.room-pick input {
   width: 26px;
   height: 26px;
+  accent-color: var(--ink);
 }
 .memo > summary,
 .sched-form > summary,
@@ -1359,6 +1390,28 @@ details.card > summary {
   min-width: 44px;
 }
 @media (max-width: 720px) {
+  .ad-bar .btn-quiet {
+    min-width: 44px;
+  }
+  .table {
+    display: block;
+    overflow-x: auto;
+    font-size: 0.9rem;
+  }
+  .table th,
+  .table td {
+    padding: 10px 5px;
+  }
+  .table th:first-child {
+    padding-left: 0;
+  }
+  /* 나눔 단추 네 개가 한 줄에 */
+  .sub-tabs .seg-btn,
+  .screen-ctl .seg-btn {
+    min-width: 44px;
+    padding: 6px 9px;
+    font-size: 0.93rem;
+  }
   /* 메뉴 일곱 개가 한 줄에 다 보이게 */
   .ad-bar .ad-tabs {
     overflow-x: visible;
@@ -1481,6 +1534,7 @@ details.card > summary {
   flex: 0 0 auto;
 }
 .time-own .input {
+  flex: none; /* 좁은 휴대폰에서 네 자리 초가 잘리지 않게 */
   width: 96px;
 }
 
@@ -1523,6 +1577,7 @@ details.card > summary {
   gap: 6px;
 }
 .field > label > span {
+  display: block;
   font-size: 0.9rem;
   font-weight: 600;
   color: var(--mute);
@@ -1653,7 +1708,7 @@ details.card > :not(summary) {
 .ad-login > .ad-foot {
   padding-bottom: 0;
 }
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   .ad-bar .app-mark b {
     display: none;
   }
@@ -1808,9 +1863,10 @@ details.card > :not(summary) {
   gap: 16px;
   margin-top: 22px;
 }
-.lg-pw {
+.field > .lg-pw {
   position: relative;
   display: block;
+  font-size: 1rem; /* 16px 보다 작으면 아이폰이 누를 때마다 화면을 확대해요 (.field > span 이 줄이던 것) */
 }
 .lg-pw .input {
   padding-right: 54px;
@@ -1948,11 +2004,37 @@ details.card > :not(summary) {
 
 /* ── 관리자 화면: 왼쪽 남색 세로 차림표 (넓은 화면). 좁은 화면에서는 예전처럼 위쪽 가로 줄 ── */
 @media (max-width: 899px) {
+  .ad-admin .ad-tab {
+    justify-content: center;
+  }
   .ad-admin .ad-tab svg {
     display: none;
   }
 }
-@media (min-width: 900px) {
+/* 태블릿 · 가로로 눕힌 휴대폰: 메뉴 일곱 개와 이름 · 밝기 · 나가기가 한 줄에 다 들어가게 (탭이 글자 중간에서 잘리고 ‘로그아웃’ 이 두 줄로 꺾이던 것) */
+@media screen and (min-width: 721px) and (max-width: 899px) {
+  .ad-admin > .ad-bar {
+    gap: 12px;
+  }
+  .ad-admin .app-mark b,
+  .ad-admin .hide-md {
+    display: none;
+  }
+  .ad-admin .ad-tabs {
+    gap: 2px;
+  }
+  .ad-admin .ad-tab {
+    padding: 8px 10px;
+    font-size: 0.93rem;
+  }
+  .ad-admin .ad-me {
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+/* screen: 가로로 놓은 A4 도 900px 이 넘어서, 빼면 인쇄할 때 내용이 메뉴 칸에 좁게 들어가요 */
+@media screen and (min-width: 900px) {
   .ad-admin {
     display: grid;
     grid-template-columns: 236px minmax(0, 1fr);
@@ -2071,7 +2153,7 @@ details.card > :not(summary) {
   font-weight: 800;
   font-size: 0.78rem;
 }
-@media (min-width: 960px) {
+@media screen and (min-width: 960px) {
   .ad-host .ad-main {
     max-width: 1180px;
     padding-top: 22px;

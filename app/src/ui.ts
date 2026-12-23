@@ -199,3 +199,9 @@ export function secretInput(shown = false) {
 export const roomNumberInput = { type: 'text', inputMode: 'numeric', autoComplete: 'off', maxLength: 6 } as const
 /** 진짜 비밀번호 칸(관리자 로그인)에서 들어갈 때: 커서를 먼저 빼서 아이폰이 기본 자판을 다음 화면까지 끌고 가지 않게 */
 export const dropFocus = () => (document.activeElement as HTMLElement | null)?.blur?.()
+
+/** 밝기를 바꿔요. 휴대폰 맨 위 줄(상태 표시줄 · 주소창) 색도 바탕색(--paper)과 같게 해요 */
+export function setTheme(theme: string) {
+  document.documentElement.dataset.theme = theme
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#0d1423' : '#f1f3f8')
+}

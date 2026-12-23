@@ -2,15 +2,15 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Moon, Sun } from 'lucide-react'
 import { HeroArt, BoxArt } from './art'
-import { codeInput, FOCUS_FIRST, roomNumberInput, secretInput, toast } from './ui'
-import { api, ApiError, type Item, type Org, type RoomState } from './api'
+import { codeInput, FOCUS_FIRST, roomNumberInput, secretInput, setTheme, toast } from './ui'
+import { api, ApiError, need, type Item, type Org, type RoomState } from './api'
 
 /** skew: 서버 시계 − 이 기기 시계. 남은 시간을 모두가 같게 보도록 서버 시계에 맞춰요. */
 export type Live = RoomState & { skew: number }
 
 /**
  * 방 상태를 실시간으로. 서버는 ‘바뀌었어요’ 신호만 보내고, 내용은 그때마다 다시 읽어요.
- * 신호가 끊겨도 15초마다 다시 읽고, 연결은 브라우저가 알아서 다시 붙여요.
+ * 신호가 끊겨도 16초마다 다시 읽고, 끊긴 연결은 다시 붙여요.
  */
 export function useLive(load: () => Promise<RoomState>, events: (s: RoomState) => string) {
   const [state, setState] = useState<Live | null>(null)
@@ -19,46 +19,71 @@ export function useLive(load: () => Promise<RoomState>, events: (s: RoomState) =
   const [denied, setDenied] = useState<string | null>(null)
   const loadRef = useRef(load)
   loadRef.current = load
+  // 여러 번 물었을 때 먼저 물은 답이 늦게 오면 버려요 (느린 망에서 지난 화면으로 되돌아가지 않게)
+  const asked = useRef(0)
+  const shown = useRef(0)
   const refresh = useCallback(async () => {
+    const n = ++asked.current
     try {
       const s = await loadRef.current()
+      if (n < shown.current) return
+      shown.current = n
       setState({ ...s, skew: s.now - Date.now() })
       setDenied(null)
       setOnline(true)
+      setReady(true)
     } catch (e) {
+      if (n < shown.current) return
       if (e instanceof ApiError && [401, 403, 404].includes(e.status)) {
+        shown.current = n
         setState(null)
         setDenied(e.message)
-      } else setOnline(false)
-    } finally {
-      setReady(true)
+        setReady(true)
+      } else {
+        setOnline(false)
+        if (!shown.current) setTimeout(refresh, 3000) // 아직 한 번도 답을 못 받았으면 받을 때까지 (들어와 있던 사람에게 첫 화면이 잘못 나오지 않게)
+      }
     }
   }, [])
+  // 처음에 읽고, 이 탭으로 돌아오거나 망이 돌아오면 바로 다시 읽어요 (휴대폰은 가려 둔 탭을 멈춰 둬서 지난 화면이 한참 남아 있었어요)
   useEffect(() => {
     refresh()
+    const back = () => void (document.visibilityState === 'visible' && refresh())
+    document.addEventListener('visibilitychange', back)
+    addEventListener('online', back)
+    return () => {
+      document.removeEventListener('visibilitychange', back)
+      removeEventListener('online', back)
+    }
   }, [refresh])
   const url = state ? events(state) : null
   useEffect(() => {
     if (!url) return
-    const es = new EventSource(url)
-    // 숫자만 바뀐 알림({j,p,v})이면 다시 읽지 않고 화면의 숫자만 고쳐요
-    es.onmessage = (e) => {
-      if (e.data[0] !== '{') return void refresh()
-      const c = JSON.parse(e.data) as { j: number; p: number; v: Record<string, number> }
-      setState((s) => s && { ...s, joined: c.j, present: c.p, items: s.items.map((i) => (c.v[i.id] === undefined ? i : { ...i, voted: c.v[i.id] })) })
-    }
     // 실시간 연결이 안 될 때(자리가 다 찼거나 막힌 망)는 4초마다 직접 읽어 화면이 멈추지 않게 해요. 연결돼 있을 때는 16초마다 한 번만 확인해요.
     let live = true
     let n = 0
-    es.onopen = () => {
-      live = true
-      setOnline(true)
+    let es: EventSource
+    const connect = () => {
+      es = new EventSource(url)
+      // 숫자만 바뀐 알림({j,p,v})이면 다시 읽지 않고 화면의 숫자만 고쳐요
+      es.onmessage = (e) => {
+        if (e.data[0] !== '{') return void refresh()
+        const c = JSON.parse(e.data) as { j: number; p: number; v: Record<string, number> }
+        setState((s) => s && { ...s, joined: c.j, present: c.p, items: s.items.map((i) => (c.v[i.id] === undefined ? i : { ...i, voted: c.v[i.id] })) })
+      }
+      es.onopen = () => {
+        live = true
+        setOnline(true)
+      }
+      es.onerror = () => {
+        if (live) setOnline(false) // 그 뒤로는 서버를 읽어 보는 쪽(refresh)이 정해요 (다시 붙여 볼 때마다 ‘끊겼어요’가 깜빡이지 않게)
+        live = false
+      }
     }
-    es.onerror = () => {
-      live = false
-      setOnline(false)
-    }
+    connect()
     const t = setInterval(() => {
+      // 그냥 끊긴 연결은 브라우저가 다시 붙이지만, 200 이 아닌 답(서버를 다시 켜는 동안 앞단의 502 · 창을 너무 많이 열었을 때의 429)을 한 번 받으면 영영 포기해요
+      if (es.readyState === EventSource.CLOSED) connect()
       if (!live || ++n % 4 === 0) refresh()
     }, 4000)
     return () => {
@@ -121,7 +146,7 @@ export function Hands({ state }: { state: Live }) {
   const raise = (kind: 'question' | 'more') => {
     setBusy(true)
     api('/api/hand', 'POST', { kind: mine === kind ? null : kind })
-      .catch(() => {})
+      .catch((e) => toast((e as Error).message))
       .finally(() => setBusy(false))
   }
   return (
@@ -144,6 +169,9 @@ export function Hands({ state }: { state: Live }) {
   )
 }
 
+// 같은 브라우저의 다른 탭에게 ‘방에 들어갔어요 · 픽했어요’ 를 알려요 (보낸 탭에는 오지 않아요). 전에는 다른 탭이 16초까지 옛 방을 보이면서 손들기 · 신고는 새 방으로 갔어요
+const tabs = 'BroadcastChannel' in window ? new BroadcastChannel('mypick') : null
+
 export function useVoter() {
   const [org, setOrg] = useState<Org | null>(null)
   const live = useLive(
@@ -151,11 +179,20 @@ export function useVoter() {
     (s) => `/api/events?room=${s.room.code}`,
   )
   useEffect(() => {
-    api<Org>('/api/org').then(setOrg, () => {})
+    need<Org>('/api/org').then(setOrg, () => {})
   }, [])
+  useEffect(() => {
+    if (tabs) tabs.onmessage = () => void live.refresh()
+  }, [live.refresh])
+  // 지금 방의 QR 을 또 찍은 탭은 주소에서 번호를 지워요 (남겨 두면 나중에 다른 방으로 옮겼을 때, 이 탭이 지난 방으로 옮길지 물어요)
+  const code = live.state?.room.code
+  useEffect(() => {
+    if (code && qrRoom() === code) history.replaceState(null, '', location.pathname)
+  }, [code])
   const vote = async (item: number, options: number[]) => {
     try {
       await api('/api/vote', 'POST', { item, options })
+      tabs?.postMessage(0)
     } finally {
       await live.refresh()
     }
@@ -177,8 +214,10 @@ export const secondsLeft = (item: Item, skew: number) =>
 /** 남은 시간 글자: 1시간 안쪽은 4:59, 그보다 길면 ‘3시간 20분’ · ‘2일 5시간’ */
 export const clock = (s: number) =>
   s >= 86_400 ? `${Math.floor(s / 86_400)}일 ${Math.floor((s % 86_400) / 3600)}시간` : s >= 3600 ? `${Math.floor(s / 3600)}시간 ${Math.floor((s % 3600) / 60)}분` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
-/** 열려 있는 전체 길이(초). 예약 마감 · 시간 연장도 맞게 재요. */
-export const spanOf = (item: Item) => (!item.paused && item.closesAt && item.openedAt ? (item.closesAt - item.openedAt) / 1000 : item.seconds)
+/** 열려 있는 전체 길이(초): 예약 마감이 있으면 그때까지, 없으면 제한 시간. 늘린 시간도 더하고, 멈춘 시간은 넣지 않아요. */
+export const spanOf = (item: Item) => (item.closeAt && item.openedAt ? (item.closeAt - item.openedAt) / 1000 : item.seconds) + item.extra
+/** 마감된 주제를 방금 마감한 것부터 (연 순서는 목록 순서와 다를 수 있어요) */
+export const closedOf = (items: Item[]) => items.filter((i) => i.status === 'closed').sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))
 
 export function TimeLeft({ item, skew }: { item: Item; skew: number }) {
   useTick(item.status === 'open' && !!item.closesAt && !item.paused)
@@ -246,7 +285,7 @@ export function ThemeToggle() {
   const [dark, setDark] = useState(document.documentElement.dataset.theme === 'dark')
   const flip = () => {
     const next = dark ? 'light' : 'dark'
-    document.documentElement.dataset.theme = next
+    setTheme(next)
     try {
       localStorage.setItem('mypick-theme', next)
     } catch {
@@ -386,8 +425,9 @@ export function HomeFoot({ org, compact = false }: { org: Org | null; compact?: 
 function useOpenAlert(id: number | undefined, title: string | undefined) {
   const last = useRef<number | undefined | null>(null)
   useEffect(() => {
-    if (last.current !== null && id && id !== last.current) {
-      if (navigator.userActivation?.hasBeenActive ?? true) navigator.vibrate?.([200, 100, 200])
+    // 한 번도 누르지 않은 화면에서는 브라우저가 소리 · 진동을 막아요 (막힌 소리는 끝나지 않아 주제마다 하나씩 쌓여요)
+    if (last.current !== null && id && id !== last.current && (navigator.userActivation?.hasBeenActive ?? true)) {
+      navigator.vibrate?.([200, 100, 200])
       try {
         const ctx = new AudioContext()
         const osc = ctx.createOscillator()
@@ -405,6 +445,7 @@ function useOpenAlert(id: number | undefined, title: string | undefined) {
     last.current = id
     document.title = id ? `픽이 열렸어요: ${title}` : 'My Pick'
   }, [id, title])
+  useEffect(() => () => void (document.title = 'My Pick'), []) // 방에서 나오면 (지워진 방 · 다른 기기로 옮긴 코드)
 }
 
 /** 통과를 따질 기준 인원의 이름 */
@@ -521,7 +562,7 @@ type Need = { title: string; needPass: boolean; needCode: boolean }
  * 들어가기: 방 번호를 먼저 넣고, 그 방에 필요한 것(방 비밀번호 · 입장 코드)만 다음에 물어요.
  * 둘 다 필요 없는 방은 방 번호만으로 바로 들어가요. ?room=123456&code=… 주소면 미리 채워요.
  */
-export function JoinForm({ onJoined }: { onJoined: () => void }) {
+export function JoinForm({ onJoined, children }: { onJoined: () => unknown; children?: ReactNode }) {
   const q = new URLSearchParams(location.search)
   const [room, setRoom] = useState((q.get('room') ?? '').replace(/\D/g, '').slice(0, 6))
   const [need, setNeed] = useState<Need | null>(null)
@@ -533,7 +574,8 @@ export function JoinForm({ onJoined }: { onJoined: () => void }) {
   const join = async () => {
     await api('/api/join', 'POST', { room, password, entryCode })
     history.replaceState(null, '', location.pathname) // 주소에 남은 방 번호 · 코드 지우기
-    onJoined()
+    tabs?.postMessage(0)
+    await onJoined()
   }
   const run = async (fn: () => Promise<void>) => {
     setBusy(true)
@@ -551,8 +593,11 @@ export function JoinForm({ onJoined }: { onJoined: () => void }) {
       if (room.length !== 6) throw new Error('방 번호 6자리를 넣어 주세요.')
       const n = await api<Need>(`/api/room?code=${room}`)
       // 필요한 것이 없거나, 입장 코드만 필요한데 주소(QR)로 이미 받았으면 바로 들어가요
-      if (n.needPass || (n.needCode && !entryCode)) setNeed(n)
-      else await join()
+      if (n.needPass || (n.needCode && !entryCode)) return setNeed(n)
+      await join().catch((e) => {
+        if (n.needCode) setNeed(n) // QR 로 받은 코드가 틀렸거나 이미 쓴 것이면 고쳐 넣을 칸을 보여 줘요
+        throw e
+      })
     })
   // 주소로 방 번호를 받았으면 (QR · 링크) 바로 다음 단계로
   useEffect(() => {
@@ -603,7 +648,53 @@ export function JoinForm({ onJoined }: { onJoined: () => void }) {
       <button className="btn btn-primary btn-big" disabled={busy}>
         {busy ? '확인하는 중' : need ? '들어가기' : '다음'}
       </button>
+      {!busy && children}
     </form>
+  )
+}
+
+/** 주소(QR · 링크)로 받은 방 번호 */
+const qrRoom = () => (new URLSearchParams(location.search).get('room') ?? '').replace(/\D/g, '')
+/** 주소로 받은 방 번호가 지금 들어와 있는 방과 다른지 */
+export const fromOtherQr = (now: Live | null) => !!now && qrRoom().length === 6 && qrRoom() !== now.room.code
+
+/** 첫 화면의 ‘방 들어가기’ 칸. 진행 중인 다른 방에 이미 들어와 있으면 옮길지 먼저 물어요 (전에는 QR 을 새로 찍어도 예전 방이 그대로 나왔어요) */
+export function Enter({ now, onDone }: { now: Live | null; onDone: () => unknown }) {
+  const [move, setMove] = useState(!now || now.room.closed) // 처음에만 정해요: 묻는 사이 지금 방이 끝나도, 답하지 않았는데 저절로 옮기면 안 돼요
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    // 낮은 휴대폰에서 첫 그림에 밀려 단추가 화면 밖으로 나가지 않게. 중괄호를 빼면 안 돼요: 크롬은 이 함수가 Promise 를 돌려줘서, 리액트가 그것을 정리 함수로 부르다 화면이 깨져요
+    box.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+  }, [])
+  const stay = () => {
+    history.replaceState(null, '', location.pathname) // 주소에 남은 새 방 번호를 지우면 지금 방이 다시 나와요
+    onDone()
+  }
+  if (now && !move)
+    return (
+      <div ref={box} className="join" role="group" aria-labelledby="move-q">
+        <p id="move-q" className="confirm-q">
+          지금은 ‘{now.room.title}’ 방에 들어와 있어요. 새로 찍은 방으로 옮길까요?
+        </p>
+        <p className="tip">
+          지금 방에 이미 한 픽은 그대로 남아요. {now.room.mode === 'strict' ? '받은 입장 코드를 이 기기에서 다시 넣으면' : '그 방의 QR 을 다시 찍으면'} 돌아올 수 있어요.
+        </p>
+        <button type="button" className="btn btn-primary btn-big" onClick={() => setMove(true)}>
+          새 방으로 옮기기
+        </button>
+        <button type="button" className="btn" onClick={stay}>
+          지금 방에 남기
+        </button>
+      </div>
+    )
+  return (
+    <JoinForm onJoined={onDone}>
+      {now && (
+        <button type="button" className="link" onClick={stay}>
+          ‘{now.room.title}’ 방으로 돌아가기
+        </button>
+      )}
+    </JoinForm>
   )
 }
 
@@ -649,6 +740,13 @@ export function Ballot({ item, paused = false, onVote }: { item: Item; paused?: 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const single = item.maxPick === 1
+  // 확인 창은 ‘픽하기’ 바로 그 자리에 떠요: 두 번 톡톡 누르면 묻는 말을 읽기도 전에 확정돼서, 뜨고 나서 잠깐은 ‘픽 확정’을 잠가 둬요
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    if (!confirm) return
+    const t = setTimeout(() => setReady(true), 700)
+    return () => (clearTimeout(t), setReady(false))
+  }, [confirm])
   useEffect(() => {
     if (paused) setConfirm(null) // 확인하는 사이 멈추면 확인 창을 닫아요
   }, [paused])
@@ -664,6 +762,7 @@ export function Ballot({ item, paused = false, onVote }: { item: Item; paused?: 
   const send = async () => {
     if (!confirm) return
     setBusy(true)
+    setError('')
     try {
       await onVote(confirm)
     } catch (e) {
@@ -710,10 +809,10 @@ export function Ballot({ item, paused = false, onVote }: { item: Item; paused?: 
           </p>
           <p className="confirm-note">{ez('확정하면 바꿀 수 없어요.', '한 번 정하면 못 바꿔요.')}</p>
           <div className="actions">
-            <button type="button" className="btn" onClick={() => setConfirm(null)} disabled={busy}>
+            <button type="button" className="btn" onClick={() => setConfirm(null)} disabled={busy} autoFocus>
               {ez('다시 고르기', '다시 고를래요')}
             </button>
-            <button type="button" className="btn btn-primary" onClick={send} disabled={busy} autoFocus>
+            <button type="button" className="btn btn-primary" onClick={send} disabled={busy || !ready}>
               {busy ? '보내는 중' : confirm.length ? ez('픽 확정', '네, 정했어요') : ez('건너뛰기 확정', '네, 넘어가요')}
             </button>
           </div>
@@ -762,7 +861,7 @@ export function Result({ item }: { item: Item }) {
         <p className={`verdict verdict-${item.outcome}`}>
           <strong>{item.outcome === 'pass' ? '통과' : '통과 못 함'}</strong>
           <span>
-            ‘{item.options[0]?.label}’이 {BASIS[item.basis]}의 {item.rule === 'majority' ? '절반을 넘으면' : '3분의 2 이상이면'} 통과
+            ‘{item.options[0]?.label}’ 쪽이 {BASIS[item.basis]}의 {item.rule === 'majority' ? '절반을 넘으면' : '3분의 2 이상이면'} 통과
           </span>
         </p>
       )}
@@ -835,8 +934,8 @@ function Objection({ item, skew, onDone }: { item: Item; skew: number; onDone: (
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  useTick(!!item.objectUntil)
   const left = item.objectUntil ? Math.ceil((item.objectUntil - (Date.now() + skew)) / 1000) : 0
+  useTick(left > 0 && item.objected === false) // 받는 시간이 남았을 때만 (지난 주제가 쌓여도 휴대폰이 뜨거워지지 않게)
   if (item.objected) return <p className="tip">이 주제에 확인 요청을 보냈어요. 진행자에게 전해졌어요.</p>
   if (item.objected === null || left <= 0) return null
   const send = async (e: FormEvent) => {
@@ -879,11 +978,21 @@ export function Current({ state, vote }: { state: Live; vote: (item: number, opt
   const open = state.items.find((i) => i.status === 'open')
   useOpenAlert(open && !open.mine ? open.id : undefined, open?.title)
   const nudged = useNudge(open, state.skew)
+  // 열려 있는 것을 봤는데 고르기 전에 마감됐으면 까닭을 알려 줘요 (고르기만 하고 ‘픽하기’를 안 누른 사람이 픽한 줄 알지 않게)
+  const seen = useRef<number>()
+  if (open) seen.current = open.id
+  const late = !open && state.items.find((i) => i.id === seen.current && i.status === 'closed' && i.mine === false)
+  const missed = late && (
+    <p className="missed" role="status">
+      {ez(`‘${late.title}’ 주제는 마감돼서 픽하지 못했어요. 다음에는 마감 전에 픽을 확정해 주세요.`, `‘${late.title}’ 주제는 끝나서 못 골랐어요. 다음에는 ‘이걸로 할래요’ 단추까지 꼭 눌러요.`)}
+    </p>
+  )
   if (state.room.closed)
     return (
       <section className="wait">
         <Stamp className="wait-stamp" />
         <h2>My Pick 이 모두 끝났어요</h2>
+        {missed}
         <Final items={state.items} />
         <button className="btn" onClick={() => api('/api/leave', 'POST').finally(() => (location.href = '/'))}>
           첫 화면으로
@@ -896,6 +1005,7 @@ export function Current({ state, vote }: { state: Live; vote: (item: number, opt
       <section className="wait" aria-live="polite">
         <BoxArt />
         <h2>{allDone ? ez('준비된 주제는 모두 끝났어요', '다 끝났어요') : ez('다음 주제를 기다리고 있어요', '잠깐 기다려요')}</h2>
+        {missed}
         <Agenda state={state} />
         {state.nextOpenAt && <p className="wait-when">다음 주제는 {new Date(state.nextOpenAt).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}에 열려요.</p>}
         <p>{allDone ? ez('진행자가 주제를 더 열면 이 화면에 바로 나와요. 지난 결과는 아래에서 볼 수 있어요.', '더 있으면 여기에 나와요.') : ez('이대로 기다리면 돼요. 진행자가 주제를 열면 이 화면에 바로 나와요.', '곧 고를 것이 나와요.')}</p>
@@ -921,7 +1031,7 @@ export function Current({ state, vote }: { state: Live; vote: (item: number, opt
         <div className="done" role="status">
           <Stamp className="done-stamp stamp-press" />
           <h3>{ez('픽했어요', '골랐어요!')}</h3>
-          <p>
+          <p aria-live="off">
             {ez(`지금까지 ${open.voted}명이 픽했어요.`, `${open.voted}명이 골랐어요.`)}{!open.revealed && ez(' 이대로 기다리면 마감 뒤 결과가 나와요.', ' 조금 뒤에 결과가 나와요.')}
           </p>
           {open.revealed && <Result item={open} />}
@@ -934,7 +1044,7 @@ export function Current({ state, vote }: { state: Live; vote: (item: number, opt
 }
 
 export function Past({ items, skew = 0, refresh }: { items: Item[]; skew?: number; refresh?: () => unknown }) {
-  const closed = items.filter((i) => i.status === 'closed').reverse()
+  const closed = closedOf(items)
   if (!closed.length) return <p className="empty">마감된 주제가 생기면 여기에 결과가 나와요.</p>
   return (
     <>
@@ -1006,12 +1116,13 @@ export function ReportLink() {
   )
 }
 
-/** 불러오는 동안: 빈 화면 대신 자리만 잡은 틀을 보여 줘요 */
+/** 불러오는 동안: 빈 화면 대신 자리만 잡은 틀을 보여 줘요. 몇 초가 지나도 그대로면 글도 나와요 (styles.css 의 boot) */
 export const Loading = () => (
   <div className="loading" role="status" aria-label="불러오는 중">
     <span />
     <span />
     <span />
+    <p>서버의 답을 기다리고 있어요. 오래 걸리면 인터넷 연결을 확인해 주세요. 연결되면 저절로 이어져요.</p>
   </div>
 )
 

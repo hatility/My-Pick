@@ -103,7 +103,7 @@ try {
     const s = (await call(boss, 'GET', path)).data
     const R = { k, id, path, boss, host: host && boss.startsWith('mp_host'), strict, password, size: sizes[k], code: s.room.code, screenKey: s.admin.screenKey, observerKey: s.admin.observerKey, live: body.live, items: [], people: [], codes: [] }
     if (strict) {
-      await call(boss, 'POST', `${path}/codes`, { count: Math.min(500, R.size + 10) })
+      for (let left = R.size + 10; left > 0; left -= 500) await call(boss, 'POST', `${path}/codes`, { count: Math.min(500, left) }) // 한 번에 500개까지
       R.codes = (await call(boss, 'GET', `${path}/codes`)).data.codes.map((c) => c.code)
     }
     for (let i = 0; i < 3; i++) {

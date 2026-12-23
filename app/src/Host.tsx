@@ -4,18 +4,18 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { LogOut } from 'lucide-react'
 import { ask, FOCUS_FIRST, roomNumberInput, secretInput } from './ui'
-import { api, type Org } from './api'
+import { api, need, SIGNED_OUT, type Org } from './api'
 import { AdFoot, AppMark, Stamp, ThemeToggle, TopBar, LoginSide } from './parts'
-import { Err, RoomForm, RoomPage, useAct, type Defaults } from './Admin'
-import { Lost, Result, TimeLeft, useLive } from './parts'
+import { Err, REOPEN, reopenRoom, RoomForm, RoomPage, useAct, type Defaults } from './Admin'
+import { closedOf, Loading, Lost, Result, TimeLeft, useLive } from './parts'
 import { Qr } from './Qr'
-import { BellRing, CircleStop, MonitorUp, Pause, Play, Plus, SkipForward, Square, Eye, EyeOff, ShieldCheck } from 'lucide-react'
+import { BellRing, CircleStop, DoorOpen, MonitorUp, Pause, Play, Plus, SkipForward, Square, Eye, EyeOff, ShieldCheck } from 'lucide-react'
 import type { RoomState } from './api'
 
 function useOrg() {
   const [org, setOrg] = useState<Org | null>(null)
   useEffect(() => {
-    api<Org>('/api/org').then(setOrg, () => {})
+    need<Org>('/api/org').then(setOrg, () => {})
   }, [])
   return org
 }
@@ -25,7 +25,7 @@ export function NewRoom() {
   const org = useOrg()
   const [read, setRead] = useState(false)
   const [step, setStep] = useState<'guide' | 'form'>('guide')
-  if (!org) return null
+  if (!org) return <Loading />
   const days = org.keepDays ?? 7
   return (
     <div className="ad">
@@ -126,6 +126,7 @@ export function NewRoom() {
                 onSubmit={async (f) => {
                   await api('/api/host/create', 'POST', f)
                   location.href = '/host'
+                  await new Promise((r) => setTimeout(r, 5000)) // 넘어갈 때까지 단추를 잠가 둬요 (느린 망에서 또 누르면 방이 하나 더 생겨요)
                 }}
               />
             </section>
@@ -142,16 +143,21 @@ export function HostPage() {
   const [roomId, setRoomId] = useState<number | null | undefined>(undefined)
   const [role, setRole] = useState<string | null>(null)
   const [defs, setDefs] = useState<Defaults | null>(null)
-  const check = () => api<{ roomId: number | null; role: string | null }>('/api/host/session').then((s) => (setRole(s.role), setRoomId(s.roomId)), () => setRoomId(null))
+  const [out, setOut] = useState(false) // 진행하던 중에 로그인이 풀렸는지 (오래 지났거나, 방장이 공동 진행자 비밀번호를 바꿨을 때)
+  // lost: 쓰던 중에 거절당했을 때. 그사이 다른 탭에서 다른 방으로 들어갔으면, 이 탭이 말없이 그 방으로 바뀌지 않게 다시 들어오게 해요
+  const check = (lost = false) => need<{ roomId: number | null; role: string | null }>('/api/host/session').then((s) => (setRole(s.role), setRoomId((now) => (lost && s.roomId !== now ? null : s.roomId))), () => setRoomId(null))
   useEffect(() => {
     check()
+    const on = () => (setOut(true), check(true))
+    addEventListener(SIGNED_OUT, on)
+    return () => removeEventListener(SIGNED_OUT, on)
   }, [])
   useEffect(() => {
-    if (roomId) api<Defaults>('/api/admin/defaults').then(setDefs, () => {})
+    if (roomId) need<Defaults>('/api/admin/defaults').then(setDefs, () => {})
   }, [roomId])
-  if (roomId === undefined) return null
-  if (!roomId) return <HostLogin org={org} onDone={check} />
-  if (!defs) return null
+  if (roomId === undefined) return <Loading />
+  if (!roomId) return <HostLogin org={org} out={out} onDone={check} />
+  if (!defs) return <Loading />
   return (
     <div className="ad ad-host">
       <header className="ad-bar">
@@ -174,7 +180,7 @@ export function HostPage() {
   )
 }
 
-function HostLogin({ org, onDone }: { org: Org | null; onDone: () => void }) {
+function HostLogin({ org, out, onDone }: { org: Org | null; out: boolean; onDone: () => void }) {
   const [room, setRoom] = useState('')
   const [hostPassword, setHostPassword] = useState('')
   const { act, error, busy } = useAct(onDone)
@@ -195,6 +201,7 @@ function HostLogin({ org, onDone }: { org: Org | null; onDone: () => void }) {
         <div className="lg-box">
           <h1>방장으로 들어가기</h1>
           <p className="lg-lead">방을 만들 때 나온 방 번호와, 정한 방장 비밀번호를 넣어요.</p>
+          {out && <p className="warn">로그인이 풀렸어요. 다시 들어오면 이어서 진행할 수 있어요.</p>}
           <form className="lg-form" onSubmit={submit}>
             <label className="field">
               <span>방 번호</span>
@@ -234,9 +241,12 @@ export function Remote() {
   const fromHash = Number(/^#room-(\d+)$/.exec(location.hash)?.[1]) || null
   const [roomId, setRoomId] = useState<number | null | undefined>(undefined)
   useEffect(() => {
-    api<{ roomId: number | null }>('/api/host/session').then((s) => setRoomId(s.roomId ?? fromHash), () => setRoomId(fromHash))
+    // 주소에 적힌 방이 먼저예요. 다른 방의 방장으로도 들어와 있으면 그 방을 조종하게 되던 문제가 있었어요. 그 방을 진행할 수 없을 때만 들어와 있는 방을 열어요
+    const mine = () => need<{ roomId: number | null }>('/api/host/session').then((s) => setRoomId(s.roomId), () => setRoomId(null))
+    if (fromHash) need(`/api/admin/rooms/${fromHash}`).then(() => setRoomId(fromHash), mine)
+    else mine()
   }, [])
-  if (roomId === undefined) return null
+  if (roomId === undefined) return <Loading />
   if (!roomId)
     return (
       <Lost title="먼저 진행자로 들어가 주세요">
@@ -254,11 +264,13 @@ const SCREEN: [RoomState['room']['screenMode'], string][] = [
 function RemotePad({ id }: { id: number }) {
   const live = useLive(
     () => api<RoomState>(`/api/admin/rooms/${id}`),
-    (s) => `/api/events?room=${s.room.code}`,
+    (s) => `/api/events?room=${s.room.code}&host=1`,
   )
   const { act, error, busy } = useAct(live.refresh)
   const [notice, setNotice] = useState('')
   const s = live.state
+  const role = useRef('')
+  if (s?.admin) role.current = s.admin.role
   // 조용한 손들기: 리모컨에도 몇 명인지 보이고, 새로 손을 들면 휴대폰이 짧게 떨려요 (진행자가 화면을 보지 않아도)
   const raised = (s?.hands?.question ?? 0) + (s?.hands?.more ?? 0)
   const before = useRef(0)
@@ -266,17 +278,17 @@ function RemotePad({ id }: { id: number }) {
     if (raised > before.current && (navigator.userActivation?.hasBeenActive ?? true)) navigator.vibrate?.(120)
     before.current = raised
   }, [raised])
-  if (!live.ready) return null
+  if (!live.ready) return <Loading />
   if (!s)
     return (
       <Lost title="이 방을 진행할 수 없어요">
-        방이 지워졌거나 로그인이 풀렸어요. <a href="/host">다시 들어가기</a>
+        방이 지워졌거나 로그인이 풀렸어요. <a href={role.current === 'admin' ? `/admin#room-${id}` : '/host'}>다시 들어가기</a>
       </Lost>
     )
   const open = s.items.find((i) => i.status === 'open')
-  const next = s.items.find((i) => i.status === 'draft')
+  const next = s.room.closed ? undefined : s.items.find((i) => i.status === 'draft') // 끝난 방에서는 더 열 수 없으니 ‘끝난 방이에요’ 로
   const post = (path: string, body?: unknown) => act(() => api(path, 'POST', body))
-  const last = [...s.items].reverse().find((i) => i.status === 'closed')
+  const last = closedOf(s.items)[0]
   const top = last ? Math.max(0, ...last.options.map((o) => o.votes ?? 0)) : 0
   const tied = !!last && top > 0 && last.options.filter((o) => o.votes === top).length > 1
   return (
@@ -308,7 +320,9 @@ function RemotePad({ id }: { id: number }) {
             <p className="remote-count">
               <strong>{open.voted}</strong> / {s.joined}명 참여
             </p>
-            <TimeLeft item={open} skew={s.skew} />
+            <div aria-live="off">
+              <TimeLeft item={open} skew={s.skew} />
+            </div>
           </>
         ) : next ? (
           <>
@@ -354,7 +368,7 @@ function RemotePad({ id }: { id: number }) {
         ) : (
           next &&
           !s.room.closed && (
-            <button className="btn btn-primary remote-key" disabled={busy} onClick={async () => (await ask(`‘${next.title}’ 을 열까요?`, { ok: '열기' })) && post(`/api/admin/items/${next.id}/open`)}>
+            <button className="btn btn-primary remote-key" disabled={busy} onClick={async () => (await ask(`‘${next.title}’ 주제를 열까요?`, { ok: '열기' })) && post(`/api/admin/items/${next.id}/open`)}>
               <SkipForward size={26} aria-hidden="true" />
               다음 주제 열기
             </button>
@@ -364,6 +378,11 @@ function RemotePad({ id }: { id: number }) {
         {!open && !next && !s.room.closed && s.admin?.role !== 'cohost' && (
           <button className="btn btn-danger remote-key" disabled={busy} onClick={async () => (await ask('방을 끝낼까요?\n더는 픽할 수 없어요. 결과는 계속 볼 수 있어요.', { ok: '방 끝내기', danger: true })) && post(`/api/admin/rooms/${id}/close`)}>
             <CircleStop size={26} aria-hidden="true" />방 끝내기
+          </button>
+        )}
+        {s.room.closed && !s.admin?.archived && s.admin?.role !== 'cohost' && (
+          <button className="btn remote-key" disabled={busy} onClick={async () => (await ask(REOPEN, { ok: '다시 열기' })) && act(() => reopenRoom(id))}>
+            <DoorOpen size={26} aria-hidden="true" />방 다시 열기
           </button>
         )}
       </div>
@@ -400,7 +419,7 @@ function RemotePad({ id }: { id: number }) {
               <span>{{ draft: '준비', open: '열림', closed: '마감' }[it.status]}</span>
               <strong>{it.title}</strong>
               {it.status === 'draft' && !open && !s.room.closed && (
-                <button className="btn btn-small" disabled={busy} onClick={async () => (await ask(`‘${it.title}’ 을 열까요?`, { ok: '열기' })) && post(`/api/admin/items/${it.id}/open`)}>
+                <button className="btn btn-small" disabled={busy} onClick={async () => (await ask(`‘${it.title}’ 주제를 열까요?`, { ok: '열기' })) && post(`/api/admin/items/${it.id}/open`)}>
                   열기
                 </button>
               )}

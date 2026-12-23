@@ -143,7 +143,7 @@
   .m .confirm {
     left: 50%;
     right: auto;
-    width: 640px;
+    width: min(100%, 640px);
     transform: translateX(-50%);
   }
 }
@@ -259,12 +259,13 @@
   margin: 0;
 }
 .m-info dl {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+  display: flex;
+  flex-wrap: wrap; /* 칸은 글보다 좁아지지 않고, 자리가 모자라면 다음 줄로 (좁은 옆 칸 · 큰 글자에서 방 번호가 제 칸을 넘지 않게) */
+  gap: 6px;
 }
 .m-info dl > div {
-  padding: 8px;
+  flex: 1 0 auto;
+  padding: 8px 6px;
   border-radius: var(--r-sm);
   background: var(--paper);
 }

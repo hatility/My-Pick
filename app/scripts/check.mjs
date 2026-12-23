@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
+import { checkMore } from './check-more.mjs'
 
+const more = checkMore().then((n) => ({ n }), (e) => ({ e })) // 따로 띄운 서버에서 함께 돌아요
 const dir = mkdtempSync(join(tmpdir(), 'mypick-'))
 const PORT = 18000 + Math.floor(Math.random() * 1000)
 const base = `http://127.0.0.1:${PORT}`
@@ -144,12 +146,14 @@ try {
   await sleep(4500) // 기다리는 시간(3초)보다 길게: 연결이 살아 있는 동안에는 계속 자리에 있는 것으로 봐야 해요
   const waiting = (await admin.get(`/api/admin/rooms/${r2}`)).data
   assert.equal(waiting.items.find((x) => x.id === i1).status, 'open')
-  assert.equal(waiting.present, 1) // 화면을 열어 둔 v2 만 (v1 은 연결 없이 요청만 보냈어요)
+  assert.equal(waiting.present, 2) // v1 은 연결 없이 읽기만 했지만, 다음에 읽을 때(4초마다)까지는 자리에 있는 것으로 봐요
   ok('자리에 있는 사람이 아직 픽하지 않았으면 기다려요')
 
   hold.abort() // v2 의 접속이 끊김 → 기다리는 시간(3초) 뒤에 자동 마감
   await sleep(5500)
-  const closed = (await admin.get(`/api/admin/rooms/${r2}`)).data.items.find((x) => x.id === i1)
+  const left = (await admin.get(`/api/admin/rooms/${r2}`)).data
+  assert.equal(left.present, 0) // 더 읽지 않는 v1 도, 끊긴 v2 도 자리를 떠난 것으로
+  const closed = left.items.find((x) => x.id === i1)
   assert.equal(closed.status, 'closed')
   assert.equal(closed.reason, '모두 픽함')
   assert.deepEqual(closed.options.map((o) => o.votes), [1, 0, 0])
@@ -424,7 +428,7 @@ try {
   const t0 = (await va.get('/api/me')).data.items.find((x) => x.id === q4).closesAt
   assert.equal((await admin.post(`/api/admin/items/${q4}/extend`, { seconds: 30 })).status, 200)
   const t1 = (await va.get('/api/me')).data.items.find((x) => x.id === q4)
-  assert.deepEqual([t1.closesAt - t0, t1.seconds], [30_000, 50])
+  assert.deepEqual([t1.closesAt - t0, t1.seconds, t1.extra], [30_000, 20, 30]) // 늘린 시간은 제한 시간과 따로
   assert.equal((await va.post('/api/admin/items/' + q4 + '/extend', { seconds: 30 })).status, 401) // 참여자는 못 늘려요
   await admin.post(`/api/admin/items/${q4}/close`)
   ok('픽 받는 중에 시간 늘리기 (기록에 남아요)')
@@ -606,7 +610,7 @@ try {
   const needs = await mk({ title: '최소 참여 인원 99명', options: ['a', 'b'], quorum: 99 })
   assert.match((await admin.post(`/api/admin/items/${needs}/open`)).data.error, /최소 참여 인원 99명/)
   await admin.del(`/api/admin/items/${needs}`)
-  ok('최소 참여 인원가 안 되면 못 열고, 통과 기준의 기준 인원(픽한 사람 · 유효표 · 전체)를 골라요')
+  ok('최소 참여 인원이 안 되면 못 열고, 통과 기준의 기준 인원(픽한 사람 · 실제로 고른 사람 · 전체)을 골라요')
 
   // ── 진행: 메모 · 순서 한 번에 · 독려 · 큰 화면 조종 ──
   await admin.post(`/api/admin/items/${q1}/memo`, { memo: '의장 발언 먼저' })
@@ -658,7 +662,7 @@ try {
 
   // ── 한눈에 보기 · 통계 · 기록 찾기 · 내 비밀번호 · 백업 ──
   const over = (await admin.get('/api/admin/overview')).data
-  assert.deepEqual([over.server.version, over.server.auditIntact, over.live.length], ['1.0.5', false, 0]) // 앞에서 기록을 일부러 고쳐 둔 상태
+  assert.deepEqual([over.server.version, over.server.auditIntact, over.live.length], ['1.1.0', false, 0]) // 앞에서 기록을 일부러 고쳐 둔 상태
   assert.ok(over.server.dbBytes > 0 && over.rooms.total > 3 && over.today.rooms > 3)
   const stat = (await admin.get('/api/admin/stats')).data.days.at(-1)
   assert.ok(stat.votes > 5 && stat.voters > 5 && stat.items > 5)
@@ -670,7 +674,7 @@ try {
   await admin.post('/api/admin/admins', { name: 'helper', password: 'helper-pass-1' })
   const helper = client()
   await helper.post('/api/admin/login', { id: 'helper', password: 'helper-pass-1' })
-  assert.equal((await helper.post('/api/admin/password', { current: 'wrong-wrong', next: 'new-helper-pass' })).status, 401)
+  assert.equal((await helper.post('/api/admin/password', { current: 'wrong-wrong', next: 'new-helper-pass' })).status, 403) // 401 은 로그인이 풀린 것으로 읽혀요
   assert.equal((await helper.get('/api/admin/session')).data.ownPass, false) // 다른 관리자가 정해 준 비밀번호 그대로
   assert.equal((await admin.get('/api/admin/session')).data.ownPass, true) // 최고 관리자는 .env
   assert.equal((await helper.post('/api/admin/password', { current: 'helper-pass-1', next: 'new-helper-pass' })).status, 200)
@@ -751,7 +755,7 @@ try {
   fake.close()
   const seen1 = (await anon.get(`/api/verify?code=${proven.proof}`)).data
   assert.deepEqual([seen1.same, seen1.options[1].votes], [false, 6])
-  ok('결과 확인 코드: 마감 때 받은 코드로 누구나 확인, 받은 픽가 바뀌면 드러나요')
+  ok('결과 확인 코드: 마감 때 받은 코드로 누구나 확인, 받은 픽이 바뀌면 드러나요')
 
   // ── 관리자 잠금 ──
   const bad = client()
@@ -806,7 +810,9 @@ try {
   assert.ok(readdirSync(join(dir, 'backups')).some((f) => f.startsWith('before-restore-'))) // 되돌리기 전 파일도 남겨 둬요
   ok('백업: 지금 만들기 · 내려받기 · 그때로 되돌리기')
 
-  console.log(`\n✓ 검사 ${n}개를 모두 지나갔어요`)
+  const beside = await more
+  if (beside.e) throw beside.e
+  console.log(`\n✓ 검사 ${n + beside.n}개를 모두 지나갔어요`)
 } catch (e) {
   console.error('\n✗ 검사 실패:', e)
   process.exitCode = 1

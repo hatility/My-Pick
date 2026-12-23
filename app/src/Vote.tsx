@@ -1,6 +1,6 @@
 // 픽 화면 (PC). 들어오기 전에는 첫 화면, 들어온 뒤에는 왼쪽에 지금 주제 · 오른쪽에 지난 주제 결과.
 import { HeroArt } from './art'
-import { Current, Hands, TextSize, useEasy, useWakeLock, HomeFoot, HostDoor, JoinForm, Loading, ViewSwitch, Offline, OrgMark, Past, PRIVACY, ReportLink, Stamp, ThemeToggle, TopBar, useVoter } from './parts'
+import { Current, Hands, TextSize, useEasy, useWakeLock, HomeFoot, HostDoor, Enter, fromOtherQr, Loading, ViewSwitch, Offline, OrgMark, Past, PRIVACY, ReportLink, Stamp, ThemeToggle, TopBar, useVoter } from './parts'
 
 export function Vote() {
   const v = useVoter()
@@ -8,7 +8,7 @@ export function Vote() {
   useWakeLock(!!v.state && !v.state.room.closed) // 방에 들어와 있는 동안 화면이 꺼지지 않게
   if (!v.ready) return <Loading />
 
-  if (!v.state)
+  if (!v.state || fromOtherQr(v.state))
     return (
       <div className="home">
         <TopBar org={v.org}>
@@ -29,7 +29,7 @@ export function Vote() {
             <p className="hero-lead">방 번호만 넣으면 바로 참여해요. 가입도, 앱 설치도 필요 없어요.</p>
             <section className="hero-card" aria-labelledby="join-title">
               <h2 id="join-title">방 들어가기</h2>
-              <JoinForm onJoined={v.refresh} />
+              <Enter now={v.state} onDone={v.refresh} />
             </section>
           </div>
           <HeroArt />
@@ -79,7 +79,7 @@ export function Vote() {
           <Current state={s} vote={v.vote} />
         <Hands state={s} />
           <p className="privacy">{PRIVACY}</p>
-          <ReportLink />
+          <ReportLink key={s.room.code} />
           <p className="view-switch">
             <a href="/guide#join" target="_blank" rel="noopener">
               가이드

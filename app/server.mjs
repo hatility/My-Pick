@@ -10,8 +10,8 @@
 // 환경 변수는 .env.example 에 설명이 있어요.
 //   --api-only   화면 파일은 안 보여 주고 /api · /uploads 만 (개발 서버용)
 import { createServer } from 'node:http'
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { readFile, stat, unlink, writeFile } from 'node:fs/promises'
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { readFile, stat, writeFile } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
 import { createHash, createHmac, randomBytes, randomInt, scrypt, scryptSync, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
@@ -64,7 +64,14 @@ const OBJECT_MS = num(env.OBJECTION_MINUTES, 10, 0, 1440) * 60_000
 const HOST_SESSION_MS = num(env.HOST_SESSION_HOURS, 24, 1, 720) * 3_600_000
 
 const BOOT = Date.now()
-const VERSION = '1.0.5'
+const VERSION = '1.1.0'
+const DAY = 86_400_000
+/** 한국 시각: 2026-12-22T19:30:00.000+09:00. 날짜별 통계 · 백업 이름 · 내려받은 파일이 모두 이것을 써요 (서버가 있는 곳의 시계와 상관없이) */
+const kr = (t = Date.now()) => new Date(t + 9 * 3_600_000).toISOString().replace('Z', '+09:00')
+/** 한국 날짜로 그날이 끝나는 때(자정). ‘7일’은 7일 뒤 그날 밤까지로 세요: 매주 같은 요일에 모이는 방이 지난주보다 조금 늦게 열었다고 끊기거나 지워지지 않게 */
+const dayEnd = (t) => Math.ceil((t + 9 * 3_600_000) / DAY) * DAY - 9 * 3_600_000
+/** 지금 들어온 사람의 입장 표시가 끝나는 때 (하루보다 짧게 정한 곳은 그 시간 그대로) */
+const voterUntil = () => (VOTER_SESSION_MS < DAY ? Date.now() + VOTER_SESSION_MS : dayEnd(Date.now() + VOTER_SESSION_MS))
 
 // ── 저장 (SQLite) ────────────────────────────────────────
 mkdirSync(UPLOADS, { recursive: true })
@@ -77,24 +84,43 @@ let restoredFrom = null
 // 되돌리기 전 파일의 ‘다음 번호’(방 · 주제 · 기록 …). 되돌린 뒤에도 번호를 이어 가서, 사라진 방 · 주제의 번호를 새것이 다시 쓰지 않게 해요
 // (기록과 각자의 기기가 기억한 결과 확인 코드가 엉뚱한 주제를 가리키지 않게. 1.0.3)
 let keepSeq = []
+/** 켤 수 있는 저장 파일인지. 뜨다가 끊긴 백업 · 옮기다 끊긴 파일로 켜면 서버가 아예 켜지지 않아요 */
+function sound(file) {
+  let x
+  try {
+    x = new DatabaseSync(file, { readOnly: true })
+    return x.prepare('PRAGMA quick_check').get().quick_check === 'ok' && !!x.prepare("SELECT 1 x FROM sqlite_master WHERE type='table' AND name='rooms'").get()
+  } catch {
+    return false
+  } finally {
+    x?.close()
+  }
+}
+if (existsSync(PENDING) && !sound(PENDING)) {
+  console.error('되돌리려던 백업이 온전하지 않아요. 지금 파일 그대로 켤게요')
+  for (const ext of ['', '.txt']) rmSync(PENDING + ext, { force: true })
+}
 if (existsSync(PENDING)) {
   if (existsSync(DB_FILE)) {
     try {
-      const old = new DatabaseSync(DB_FILE, { readOnly: true })
+      const old = new DatabaseSync(DB_FILE)
+      old.exec('PRAGMA wal_checkpoint(TRUNCATE)') // 최근 내용은 아직 mypick.db-wal 에만 있어요. 파일 하나로 모아요
       keepSeq = old.prepare('SELECT name, seq FROM sqlite_sequence').all()
       old.close()
     } catch {
       /* 읽지 못하면 번호를 이어 가지 못할 뿐, 되돌리기는 그대로 해요 */
     }
+    // 모으지 못했을 때도 잃지 않게 세 파일을 같이 옮겨요 (-wal 을 지우면 되돌리기 전 내용이 사라져요)
+    const kept = join(BACKUPS, `before-restore-${kr().slice(0, 19).replaceAll(':', '-')}.db`)
+    for (const ext of ['', '-wal', '-shm']) if (existsSync(DB_FILE + ext)) renameSync(DB_FILE + ext, kept + ext)
   }
-  if (existsSync(DB_FILE)) renameSync(DB_FILE, join(BACKUPS, `before-restore-${new Date().toISOString().replace(/[:.]/g, '-')}.db`))
-  for (const ext of ['-wal', '-shm']) rmSync(DB_FILE + ext, { force: true })
   renameSync(PENDING, DB_FILE)
   restoredFrom = existsSync(PENDING + '.txt') ? readFileSync(PENDING + '.txt', 'utf8') : '?'
   rmSync(PENDING + '.txt', { force: true })
 }
 const db = new DatabaseSync(DB_FILE)
 db.exec(`
+  PRAGMA busy_timeout = 5000; -- 옆에서 다른 프로그램(--rekey-audit)이 저장하는 동안에는 실패하지 않고 기다려요
   PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
   PRAGMA secure_delete = ON;
@@ -188,39 +214,79 @@ function tx(fn) {
   // 주제: proof 결과 확인 코드 (마감하는 순간의 결과로 만든 12자리)
   // 주제: rule 통과 기준 ('none' · 'majority' 절반 넘게 · 'two_thirds' 3분의 2)   practice 연습 픽
   const icols = new Set(all('PRAGMA table_info(items)').map((c) => c.name))
-  // 주제: paused 쉬어 가는 중이면 1, paused_left 멈춘 순간 남아 있던 시간(밀리초, 제한 시간이 없으면 NULL)
-  for (const [col, def] of [['paused', 'INTEGER NOT NULL DEFAULT 0'], ['paused_left', 'INTEGER'], ['rule', "TEXT NOT NULL DEFAULT 'none'"], ['practice', 'INTEGER NOT NULL DEFAULT 0'], ['proof', 'TEXT'], ['open_at', 'INTEGER'], ['close_at', 'INTEGER'], ['memo', "TEXT NOT NULL DEFAULT ''"], ['nudge_at', 'INTEGER'], ['quorum', 'INTEGER NOT NULL DEFAULT 0'], ['basis', "TEXT NOT NULL DEFAULT 'voted'"], ['shuffle', 'INTEGER NOT NULL DEFAULT 0']]) if (!icols.has(col)) db.exec(`ALTER TABLE items ADD COLUMN ${col} ${def}`)
+  // 주제: paused 쉬어 가는 중이면 1, paused_left 멈춘 순간 남아 있던 시간(밀리초, 제한 시간이 없으면 NULL)   extra 연 뒤에 늘린 시간(초). 제한 시간과 따로 두어야 복사할 때 따라가지 않아요
+  for (const [col, def] of [['paused', 'INTEGER NOT NULL DEFAULT 0'], ['paused_left', 'INTEGER'], ['rule', "TEXT NOT NULL DEFAULT 'none'"], ['practice', 'INTEGER NOT NULL DEFAULT 0'], ['proof', 'TEXT'], ['open_at', 'INTEGER'], ['close_at', 'INTEGER'], ['memo', "TEXT NOT NULL DEFAULT ''"], ['nudge_at', 'INTEGER'], ['quorum', 'INTEGER NOT NULL DEFAULT 0'], ['basis', "TEXT NOT NULL DEFAULT 'voted'"], ['shuffle', 'INTEGER NOT NULL DEFAULT 0'], ['extra', 'INTEGER NOT NULL DEFAULT 0']]) if (!icols.has(col)) db.exec(`ALTER TABLE items ADD COLUMN ${col} ${def}`)
+  // 1.1.0 전에는 열려 있거나 예약한 주제가 있는 방을 지우지 않았고, 들어오고 픽한 것을 ‘쓴 것’으로 적지도 않았어요. 올리자마자 지금 쓰는 방이 지워지지 않게 오늘부터 세요
+  if (!icols.has('extra')) run("UPDATE rooms SET active_at=? WHERE owner='host' AND id IN (SELECT room_id FROM items WHERE status='open' OR (status='draft' AND open_at IS NOT NULL))", Date.now())
 }
+// 방 하나를 읽거나 지울 때 다른 방의 것까지 다 훑지 않게 (3,000명이 들어온 방을 지우면 2초 넘게 모두가 멈췄어요)
+db.exec(`
+  CREATE INDEX IF NOT EXISTS items_room ON items(room_id);
+  CREATE INDEX IF NOT EXISTS options_item ON options(item_id);
+  CREATE INDEX IF NOT EXISTS voters_room ON voters(room_id);
+  CREATE INDEX IF NOT EXISTS codes_voter ON codes(voter_id);
+  CREATE INDEX IF NOT EXISTS participation_voter ON participation(voter_id);
+`)
 
 // ── 백업 ─────────────────────────────────────────────────
 // 하루에 한 번 저장 파일을 통째로 떠 둬요 (DATA/backups/mypick-날짜.db, 최근 BACKUP_KEEP 일치).
-// 지워진 방도 백업 안에는 그 기간만큼 남아 있어요.
+// 지워진 방도 백업 안에는 그 기간만큼 남아 있어요. 기간이 지나면 손으로 뜬 것 · 되돌리기 전 파일까지 모두 지워요 (처리방침의 약속).
 const BACKUP_NAME = /^mypick-\d{4}-\d{2}-\d{2}(-\d{6})?\.db$/
 const backupFiles = () => readdirSync(BACKUPS).filter((f) => BACKUP_NAME.test(f)).sort()
+function dropOldBackups() {
+  const keep = BACKUP_KEEP || 7 // 자동 백업을 꺼 둔 곳(0)도 손으로 뜬 것 · 되돌리기 전 파일은 7일 뒤에 지워요
+  const files = backupFiles()
+  // 가장 새 백업 하나는 날짜가 지나도 남겨요 (서버를 오래 꺼 두었거나 새로 뜨지 못할 때 백업이 하나도 없으면 안 되니까요)
+  const dated = [...files.slice(0, -1), ...readdirSync(BACKUPS).filter((f) => f.startsWith('before-restore-'))]
+  const last = kr(Date.now() - keep * DAY).slice(0, 10)
+  const late = dated.filter((f) => /\d{4}-\d{2}-\d{2}/.exec(f)?.[0] <= last)
+  const over = files.slice(0, Math.max(0, files.length - (keep + 10))) // 손으로 뜬 것까지 합쳐 10개 더
+  for (const f of new Set([...late, ...over])) rmSync(join(BACKUPS, f), { force: true })
+}
+// 받은 픽을 아직 아무도 보면 안 되는 주제 (열려 있고, 연습 · 실시간 공개 · 리허설이 아닌 것)
+const SECRET = "SELECT i.id, i.title, r.title AS room FROM items i JOIN rooms r ON r.id=i.room_id WHERE i.status='open' AND i.practice=0 AND r.live=0 AND r.rehearsal IS NULL"
 function backup(now = false) {
+  dropOldBackups()
   if (!BACKUP_KEEP && !now) return null
-  // 날마다 뜨는 백업은 픽이 열려 있는 동안에는 미뤄요 (마감 전 숫자가 백업에 담기지 않게. 한 시간 뒤에 다시 봐요)
-  if (!now) {
-    try {
-      if (db.prepare("SELECT 1 x FROM items i JOIN rooms r ON r.id=i.room_id WHERE i.status='open' AND i.practice=0 AND r.live=0 AND r.rehearsal IS NULL").get()) return null
-    } catch {
-      /* 처음 켤 때 표가 아직 없으면 그냥 떠요 */
-    }
-  }
-  const stamp = new Date().toISOString()
+  const stamp = kr()
   const name = `mypick-${stamp.slice(0, 10)}${now ? '-' + stamp.slice(11, 19).replaceAll(':', '') : ''}.db`
   const file = join(BACKUPS, name)
-  if (!existsSync(file)) db.exec(`VACUUM INTO '${file.replaceAll("'", "''")}'`)
-  // 날마다 뜬 것은 BACKUP_KEEP 개, 손으로 뜬 것까지 합쳐 10개 더 둬요
-  const old = backupFiles()
-  for (const f of old.slice(0, Math.max(0, old.length - (BACKUP_KEEP + 10)))) unlinkSync(join(BACKUPS, f))
+  if (existsSync(file)) return name
+  const part = join(BACKUPS, 'part.db')
+  const clear = () => ['', '-journal'].forEach((ext) => rmSync(part + ext, { force: true }))
+  clear()
+  try {
+    db.exec(`VACUUM INTO '${part.replaceAll("'", "''")}'`)
+    // 열려 있는 주제는 ‘열기 전’으로 담아요 (마감 전 숫자가 백업에 남지 않게).
+    // 예전에는 픽이 열려 있으면 백업을 미뤘는데, 열어 둔 채 잊은 주제 하나가 모든 백업을 계속 멈추게 했어요 (1.1.0 에서 고침)
+    const copy = new DatabaseSync(part)
+    const ids = copy.prepare(SECRET).all().map((x) => x.id).join(',')
+    if (ids)
+      copy.exec(`
+        PRAGMA secure_delete = ON;
+        BEGIN;
+        DELETE FROM participation WHERE item_id IN (${ids});
+        UPDATE options SET votes=0 WHERE item_id IN (${ids});
+        UPDATE items SET status='draft', opened_at=NULL, closes_at=NULL, paused=0, paused_left=NULL, extra=0, nudge_at=NULL, abstain=0 WHERE id IN (${ids});
+        COMMIT;
+      `)
+    copy.close()
+    renameSync(part, file)
+  } finally {
+    clear() // 자리가 모자라 끊긴 반쪽 파일을 두면, 남은 자리를 다 차지해서 픽도 저장하지 못해요
+  }
   return name
 }
-backup()
-setInterval(backup, 3_600_000).unref()
-const today = () => new Date().toISOString().slice(0, 10)
+const daily = () => {
+  try {
+    backup()
+  } catch (e) {
+    console.error('백업을 뜨지 못했어요 (남은 용량을 확인해 주세요)', e) // 백업 때문에 진행 중인 픽이 끊기면 안 돼요
+  }
+}
+const today = () => kr().slice(0, 10)
 const bumpStat = (col, n = 1) => run(`INSERT INTO stats(day, ${col}) VALUES(?, ?) ON CONFLICT(day) DO UPDATE SET ${col}=${col}+excluded.${col}`, today(), n) // col 은 코드에 적힌 이름만 들어와요
-const touch = (roomId) => run('UPDATE rooms SET active_at=? WHERE id=?', Date.now(), roomId)
+const touch = (roomId) => run('UPDATE rooms SET active_at=? WHERE id=? AND active_at<?', Date.now(), roomId, Date.now() - 60_000) // 픽 하나마다 적지 않게 1분에 한 번만
 
 const setting = (k, d = '') => get('SELECT value FROM settings WHERE key=?', k)?.value ?? d
 const setSetting = (k, v) => run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', k, v)
@@ -237,10 +303,13 @@ const actor = new AsyncLocalStorage()
 function audit(action, detail = {}) {
   const by = actor.getStore()
   if (by && !('누가' in detail)) detail = { 누가: by, ...detail }
-  const prev = get('SELECT hash FROM audit ORDER BY id DESC LIMIT 1')?.hash ?? ''
   const at = Date.now()
   const text = JSON.stringify(detail)
-  run('INSERT INTO audit(at,action,detail,hash) VALUES(?,?,?,?)', at, action, text, seal(`${prev}|${at}|${action}|${text}`))
+  // 앞 줄을 읽고 다음 줄을 적는 사이에 --rekey-audit 가 끼어들면 줄이 어긋나니 한 번에 해요
+  tx(() => {
+    const prev = get('SELECT hash FROM audit ORDER BY id DESC LIMIT 1')?.hash ?? ''
+    run('INSERT INTO audit(at,action,detail,hash) VALUES(?,?,?,?)', at, action, text, seal(`${prev}|${at}|${action}|${text}`))
+  })
 }
 // ponytail: 볼 때마다 처음부터 다시 계산해요 (줄마다 해시 한 번). 기록이 수십만 줄을 넘어 느려지면 확인한 곳까지를 메모리에 기억해 두세요.
 function auditIntact() {
@@ -267,23 +336,27 @@ function auditMark() {
   const last = get('SELECT id, hash FROM audit ORDER BY id DESC LIMIT 1')
   return last ? { mark: markOf(last.hash), count: get('SELECT COUNT(*) AS n FROM audit').n } : { mark: '', count: 0 }
 }
-// 열쇠 없이 쌓인 기록을 열쇠로 한 번 다시 봉해요: node server.mjs --rekey-audit  (옛 방식으로 온전할 때만. 저절로는 하지 않아요)
+// 열쇠 없이 쌓인 기록을 열쇠로 한 번 다시 봉해요: node server.mjs --rekey-audit  (온전할 때만. 저절로는 하지 않아요)
 if (process.argv.includes('--rekey-audit')) {
-  if (!AUDIT_SECRET) console.log('.env 에 AUDIT_SECRET 이 없어요')
-  else if (auditIntact()) console.log('이미 열쇠로 봉해져 있어요')
-  else {
+  // 읽고 다시 적는 동안 켜져 있는 서버가 새 줄을 넣지 못하게 한 번에 해요
+  const rekey = () => {
+    if (auditIntact()) return '이미 열쇠로 봉해져 있어요'
     const rows = all('SELECT * FROM audit ORDER BY id')
     let prev = ''
-    const plain = rows.every((r) => r.hash === sha(`${prev}|${r.at}|${r.action}|${r.detail}`) && ((prev = r.hash), true))
-    if (!plain) console.log('기록이 옛 방식으로도 어긋나 있어서 다시 봉하지 않았어요')
-    else {
-      prev = ''
-      tx(() => {
-        for (const r of rows) run('UPDATE audit SET hash=? WHERE id=?', (prev = seal(`${prev}|${r.at}|${r.action}|${r.detail}`)), r.id)
-      })
-      console.log(`기록 ${rows.length}줄을 열쇠로 다시 봉했어요`)
-    }
+    let keyed = false // 열쇠를 넣고 켠 뒤에 쌓인 줄은 이미 열쇠로 봉해져 있어요. 그 뒤에 옛 방식인 줄이 또 나오면 누가 끼워 넣은 것이에요
+    const whole = rows.every((r) => {
+      const line = `${prev}|${r.at}|${r.action}|${r.detail}`
+      if (r.hash === seal(line)) keyed = true
+      else if (keyed || r.hash !== sha(line)) return false
+      prev = r.hash
+      return true
+    })
+    if (!whole) return '기록이 옛 방식으로도 어긋나 있어서 다시 봉하지 않았어요'
+    prev = ''
+    for (const r of rows) run('UPDATE audit SET hash=? WHERE id=?', (prev = seal(`${prev}|${r.at}|${r.action}|${r.detail}`)), r.id)
+    return `기록 ${rows.length}줄을 열쇠로 다시 봉했어요`
   }
+  console.log(AUDIT_SECRET ? tx(rekey) : '.env 에 AUDIT_SECRET 이 없어요')
   process.exit(0)
 }
 
@@ -345,6 +418,7 @@ function json(res, status, obj, headers = {}) {
 
 /** 몸통 받기. 너무 크면 더 쌓지 않고 끝까지 흘려보낸 뒤 413 */
 function readRaw(req, limit) {
+  if (req.readableEnded) return Promise.resolve(Buffer.alloc(0)) // 이미 다 받은 요청(사진 자리에 글을 보낸 것 등)을 끝없이 기다리지 않게
   return new Promise((ok, fail) => {
     let size = 0
     const chunks = []
@@ -357,11 +431,12 @@ function readRaw(req, limit) {
   })
 }
 
+const isJson = (req) => String(req.headers['content-type']).startsWith('application/json')
 async function body(req) {
-  if (!String(req.headers['content-type']).startsWith('application/json')) throw new Bad(415, 'JSON 으로 보내 주세요')
+  if (!isJson(req)) throw new Bad(415, 'JSON 으로 보내 주세요')
   let v
   try {
-    v = JSON.parse((await readRaw(req, 64 * 1024)).toString('utf8'))
+    v = JSON.parse((await req.sent).toString('utf8')) // api() 가 맨 처음에 받아 둔 것
   } catch (e) {
     throw e instanceof Bad ? e : new Bad(400, '잘못된 요청이에요')
   }
@@ -369,11 +444,19 @@ async function body(req) {
   return v
 }
 
+// 줄바꿈 같은 글자는 빈칸으로, 글자 방향을 뒤집는 문자(제목이 거꾸로 보이게 하는 눈속임)는 빼고, 앞뒤 빈칸도 빼요.
+// 비밀번호는 정할 때(text)도 넣을 때(checkPass)도 똑같이 이것을 거쳐야 서로 맞아요.
+const clean = (v) => String(v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/[\u202a-\u202e\u2066-\u2069]/g, '').trim()
+// 눈에 안 보이는 글자: 폭 없는 빈칸 · 한글 채움 문자 · 점자 빈칸 …
+const HIDDEN = /[\p{Default_Ignorable_Code_Point}\u2800]/gu
+/** 눈에 보이는 모양으로 맞춘 글자 (똑같아 보이는 선택지를 가려내요) */
+const looks = (s) => s.replace(HIDDEN, '').normalize('NFC').replace(/\s+/g, ' ').trim()
+
 // 받은 값 다듬기 (모양이 다르면 400)
 const text = (v, name, max, min = 1) => {
   if (typeof v !== 'string') throw new Bad(400, `${name}: 글자로 적어 주세요`)
-  const s = v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/[\u202a-\u202e\u2066-\u2069]/g, '').trim() // 글자 방향을 뒤집는 문자는 빼요 (제목이 거꾸로 보이게 하는 눈속임)
-  if (s.length < min) throw new Bad(400, `${name}: ${min === 1 ? '비어 있어요' : `${min}자 이상 적어 주세요`}`)
+  const s = clean(v)
+  if (s.replace(HIDDEN, '').trim().length < min) throw new Bad(400, `${name}: ${min === 1 ? '비어 있어요' : `${min}자 이상 적어 주세요`}`)
   if (s.length > max) throw new Bad(400, `${name}: ${max}자까지 적을 수 있어요`)
   return s
 }
@@ -401,6 +484,20 @@ function failed(key, after, ms) {
   const fresh = prev && now - (prev.at ?? 0) < ms // 잠그는 시간만큼 지난 실수는 잊어요 (하루 종일 쌓여서 잠기지 않게)
   const n = (fresh ? prev.n : 0) + 1
   fails.set(key, n >= after ? { n: 0, until: now + ms, at: now } : { n, until: 0, at: fresh ? prev.at : now })
+}
+
+// 같은 사람(기기 · 주소)의 비밀번호 확인은 한 줄로 서서 하나씩 해요. 차례가 왔을 때 잠겼으면 계산도 하지 않아요.
+// 한꺼번에 수백 개를 보내면 모두 ‘아직 안 잠김’을 지나가서 잠기기 전에 다 맞춰 볼 수 있었고, 그 계산이 밀려 다른 사람의 첫 화면까지 늦어졌어요 (1.1.0 에서 고침)
+const lines = new Map() // 누구 → 줄의 맨 끝
+async function inTurn(key, work) {
+  const mine = (lines.get(key) ?? Promise.resolve()).then(work)
+  const end = mine.catch(() => {})
+  lines.set(key, end)
+  try {
+    return await mine
+  } finally {
+    if (lines.get(key) === end) lines.delete(key)
+  }
 }
 
 // ── 비밀번호 ──────────────────────────────────────────────
@@ -464,16 +561,32 @@ function hostOf(req) {
   const h = t && hostSessions.get(sha(t))
   return h && h.until > Date.now() ? h : null
 }
-for (const s of all('SELECT * FROM sessions WHERE until > ?', Date.now())) (s.kind === 'admin' ? adminSessions : hostSessions).set(s.hash, JSON.parse(s.data))
-run('DELETE FROM sessions')
+// 최고 관리자의 비밀번호(.env)를 바꾸고 다시 켰으면 그 로그인은 이어 가지 않아요 (비밀번호를 바꿔도 예전 로그인이 남던 것)
+const TOP = `${ADMIN_ID}|${ADMIN_PASSWORD}`
+{
+  const saved = all('SELECT * FROM sessions WHERE until > ?', Date.now())
+  const mark = saved.find((s) => s.kind === 'top')
+  const sameTop = !!mark && (await checkPass(TOP, mark.data.replaceAll('"', '')))
+  for (const s of saved) {
+    if (s.kind === 'top') continue
+    const v = JSON.parse(s.data)
+    if (!v.top || sameTop) (s.kind === 'admin' ? adminSessions : hostSessions).set(s.hash, v)
+  }
+  run('DELETE FROM sessions')
+}
 process.on('exit', () => {
   try {
-    for (const [kind, map] of [['admin', adminSessions], ['host', hostSessions]]) for (const [hash, v] of map) if (v.until > Date.now()) run('INSERT OR REPLACE INTO sessions(hash, kind, data, until) VALUES(?,?,?,?)', hash, kind, JSON.stringify(v), v.until)
+    const put = (hash, kind, data, until) => run('INSERT OR REPLACE INTO sessions(hash, kind, data, until) VALUES(?,?,?,?)', hash, kind, data, until)
+    for (const [kind, map] of [['admin', adminSessions], ['host', hostSessions]]) for (const [hash, v] of map) if (v.until > Date.now()) put(hash, kind, JSON.stringify(v), v.until)
+    if ([...adminSessions.values()].some((a) => a.top)) put('top', 'top', JSON.stringify(hashPass(TOP)), Date.now() + ADMIN_SESSION_MS) // 1.0.5 는 이 표를 모두 JSON 으로 읽어요: 되돌아가도 켜지게
   } catch {
     /* 꺼지는 중이라 못 적으면 다시 로그인하면 돼요 */
   }
 })
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => process.exit(0))
+// 백업은 위에서 로그인 표를 비운 다음, 아래에서 오래된 방을 지우기 전에 떠요
+daily()
+setInterval(daily, 3_600_000).unref()
 function hostCookie(req, roomId, role = 'host') {
   const token = randomBytes(32).toString('hex')
   hostSessions.set(sha(token), { roomId, until: Date.now() + HOST_SESSION_MS, role })
@@ -481,10 +594,17 @@ function hostCookie(req, roomId, role = 'host') {
 }
 
 // ── 참여자 ────────────────────────────────────────────────
-function voterOf(req) {
-  const t = cookieOf(req, 'mp_voter')
-  const v = t && get('SELECT * FROM voters WHERE token_hash=?', sha(t))
-  return v && v.expires_at > Date.now() ? v : null
+// 쿠키 하나에 표시를 여러 개 이어 둬요. 맨 앞이 지금 방(나왔으면 비어 있어요), 뒤는 전에 들어갔던 방.
+// 다른 방에 갔다가 돌아와도 같은 사람으로 이어 가요 (안 그러면 두 방을 오가며 한 주제에 두 번 픽할 수 있어요).
+const TICKETS = 10
+const ticketsOf = (req) => (/(?:^|;\s*)mp_voter=([a-f0-9.]*)/.exec(req.headers.cookie || '')?.[1] ?? '').split('.').slice(0, TICKETS)
+const holderOf = (t) => (t?.length === 64 && get('SELECT * FROM voters WHERE token_hash=? AND expires_at>?', sha(t), Date.now())) || null
+const voterOf = (req) => holderOf(ticketsOf(req)[0])
+/** now: 지금 방의 표시 (방에서 나오면 '') · rest: 같이 들고 있을 것 (기간이 지났거나 지워진 방의 것은 여기서 빠져요) */
+function ticketCookie(req, now, rest) {
+  const list = [now, ...rest.filter((t) => t !== now && holderOf(t))].slice(0, TICKETS)
+  const until = Math.max(...list.map((t) => holderOf(t)?.expires_at ?? 0))
+  return { 'Set-Cookie': setCookie(req, 'mp_voter', list.join('.'), Math.max(0, until - Date.now()), 'Lax') }
 }
 
 // 접속 상태: 방 → 참여자 → { conns, lastSeen }. 메모리에만 있어요.
@@ -523,7 +643,7 @@ setInterval(() => {
     const room = roomById(id)
     if (!room) continue
     const now = Date.now()
-    const voters = all('SELECT id FROM voters WHERE room_id=?', id)
+    const voters = votersOf(id)
     const v = Object.fromEntries(all("SELECT id FROM items WHERE room_id=? AND status='open'", id).map((it) => [it.id, votedCount(it.id)]))
     const line = `data: ${JSON.stringify({ j: voters.length, p: voters.filter((x) => isPresent(room, x.id, now)).length, v })}\n\n`
     for (const res of streams.get(id)) res.write(line)
@@ -565,7 +685,11 @@ function openStream(req, res, room, voterId) {
 const roomByCode = (code) => (typeof code === 'string' && /^\d{6}$/.test(code) ? get('SELECT * FROM rooms WHERE code=?', code) ?? null : null)
 const roomById = (id) => get('SELECT * FROM rooms WHERE id=?', Number(id)) ?? null
 const votedCount = (itemId) => get('SELECT COUNT(*) n FROM participation WHERE item_id=?', itemId).n
-const joinedCount = (roomId) => get('SELECT COUNT(*) n FROM voters WHERE room_id=?', roomId).n
+// ‘들어온 사람’: 입장 표시가 살아 있는 사람. 기간이 지난 표시는 빼요: 그 사람이 다시 오면 새 표시를 받아서, 같이 세면 한 사람이 둘이 돼요 (달마다 모이는 방의 정원 · 통과 기준이 틀렸어요)
+// 지금 열린 주제에 이미 픽한 사람은 기간이 지나도 세고(픽한 사람이 들어온 사람보다 많아지지 않게), 끝난 방은 들어왔던 사람 그대로 세요
+const JOINED = `FROM voters v WHERE v.room_id=? AND (v.expires_at>? OR EXISTS (SELECT 1 FROM rooms r WHERE r.id=v.room_id AND r.closed=1) OR EXISTS (SELECT 1 FROM items i JOIN participation p ON p.item_id=i.id AND p.voter_id=v.id WHERE i.room_id=v.room_id AND i.status='open'))`
+const votersOf = (roomId) => all(`SELECT v.id ${JOINED}`, roomId, Date.now())
+const joinedCount = (roomId) => get(`SELECT COUNT(*) n ${JOINED}`, roomId, Date.now()).n
 
 /**
  * 결과 확인 코드: 마감된 결과 전체(방 번호 · 제목 · 선택지별 받은 픽 · 인원 · 건너뜀 · 시각 · 까닭)를 한 줄로 만들어 해시한 12자리.
@@ -601,18 +725,32 @@ function closeItem(item, reason) {
 
 function openItem(item, room, how) {
   const now = Date.now()
-  // 예약 마감이 있으면 그때까지, 없으면 제한 시간만큼
-  const until = item.close_at && item.close_at > now ? item.close_at : item.seconds ? now + item.seconds * 1000 : null
-  run("UPDATE items SET status='open', opened_at=?, closes_at=?, open_at=NULL WHERE id=?", now, until, item.id)
+  // 예약 마감이 있으면 그때까지, 없으면 제한 시간만큼. 이미 지난 예약 마감은 지워요 (남겨 두면 모두 픽해도 닫히지 않아요)
+  const closeAt = item.close_at > now ? item.close_at : null
+  const until = closeAt ?? (item.seconds ? now + item.seconds * 1000 : null)
+  run("UPDATE items SET status='open', opened_at=?, closes_at=?, open_at=NULL, close_at=? WHERE id=?", now, until, closeAt, item.id)
   hands.delete(room.id) // 새 주제가 열리면 든 손은 모두 내려요
   touch(room.id)
   audit('주제 엶', { 방: room.id, 주제: item.id, 제목: item.title, 방법: how, 제한시간: item.seconds, 선택지: all('SELECT label FROM options WHERE item_id=? ORDER BY pos', item.id).map((o) => o.label) })
   ping(room.id)
 }
 
+/** 때마다 도는 일. 한 번 탈이 나도(저장할 자리가 없는 때 등) 서버는 켜 두고 다음 차례에 다시 해요 */
+let told = 0
+const every = (ms, work) =>
+  setInterval(() => {
+    try {
+      work()
+    } catch (e) {
+      if (Date.now() - told < 60_000) return // 1초마다 같은 말을 적어 로그가 불어나지 않게
+      told = Date.now()
+      console.error(e)
+    }
+  }, ms).unref()
+
 const OPEN_AT_BOOT = new Set(all("SELECT id FROM items WHERE status='open'").map((r) => r.id))
 // 1초마다: 예약한 주제를 열고, 시간이 다 됐거나 자리에 있는 사람이 모두 픽했으면 마감해요.
-setInterval(() => {
+every(1000, () => {
   const now = Date.now()
   for (const item of all("SELECT * FROM items WHERE status='draft' AND open_at IS NOT NULL AND open_at<=? ORDER BY open_at, pos", now)) {
     const room = roomById(item.room_id)
@@ -646,7 +784,7 @@ setInterval(() => {
     const done = voters.filter((v) => v.done).length
     if (done > 0 && !voters.some((v) => !v.done && isPresent(room, v.id, now))) closeItem(item, '모두 픽함')
   }
-}, 1000).unref()
+})
 
 function deleteRoom(room, why) {
   const results = all('SELECT i.title, i.status, i.voted, i.eligible, i.abstain, o.label, o.votes FROM items i LEFT JOIN options o ON o.item_id=i.id WHERE i.room_id=? ORDER BY i.pos, o.pos', room.id)
@@ -660,19 +798,27 @@ function deleteRoom(room, why) {
   for (const [t, h] of hostSessions) if (h.roomId === room.id) hostSessions.delete(t)
   run('DELETE FROM trusted WHERE name=?', `room:${room.id}`)
   run('UPDATE reports SET room_id=NULL WHERE room_id=?', room.id)
-  if (room.logo) rmSync(join(UPLOADS, room.logo.slice('/uploads/'.length)), { force: true })
+  dropPhoto(room.logo)
   for (const s of streams.get(room.id) ?? []) s.end()
+  streams.delete(room.id) // 끝낸 연결에 알림을 더 보내면 서버가 통째로 꺼져요 (막혀 있는 휴대폰은 끝냈다고 해도 바로 끊기지 않아요)
 }
 
-// 방장이 만든 방은 마지막으로 쓴 뒤 KEEP_DAYS 일이 지나면 지워요 (켤 때 한 번, 그 뒤 한 시간마다)
+// 방장이 만든 방은 마지막으로 쓴 뒤(진행하거나 · 들어오거나 · 픽한 뒤) KEEP_DAYS 일이 지나면 지워요 (켤 때 한 번, 그 뒤 한 시간마다)
+/** 방장이 만든 방이 저절로 지워지는 때: 마지막으로 쓴 날부터 며칠. 정해 둔 마감 때 · 여는 때가 더 뒤면 그때부터 세요 (끝나는 때 없이 열어 둔 채 잊은 주제는 방을 붙잡지 못해요) */
+function expiresAt(room) {
+  if (room.owner !== 'host' || room.archived || room.rehearsal) return null
+  const planned = get("SELECT MAX(CASE status WHEN 'open' THEN closes_at WHEN 'draft' THEN open_at END) t FROM items WHERE room_id=?", room.id).t ?? 0
+  return dayEnd(Math.max(room.active_at, planned) + KEEP_DAYS * DAY)
+}
+const expiring = (before) => all("SELECT * FROM rooms WHERE owner='host' AND archived=0 AND rehearsal IS NULL AND active_at < ? ORDER BY active_at", before - KEEP_DAYS * DAY).filter((r) => expiresAt(r) < before)
 const sweep = () => {
-  // 픽이 열려 있거나 예약이 걸린 방은 그 일이 끝날 때까지 두어요
-  for (const room of all("SELECT * FROM rooms r WHERE owner='host' AND archived=0 AND active_at < ? AND NOT EXISTS (SELECT 1 FROM items i WHERE i.room_id=r.id AND (i.status='open' OR (i.status='draft' AND i.open_at IS NOT NULL)))", Date.now() - KEEP_DAYS * 86_400_000)) deleteRoom(room, '방 자동 삭제')
+  for (const room of expiring(Date.now())) deleteRoom(room, '방 자동 삭제')
   for (const room of all('SELECT * FROM rooms WHERE rehearsal IS NOT NULL AND created_at < ?', Date.now() - 86_400_000)) deleteRoom(room, '리허설 방 지움') // 리허설 방은 하루 뒤 지워요
   run('DELETE FROM blocks WHERE until IS NOT NULL AND until < ?', Date.now()) // 기간이 끝난 막기는 풀어요
 }
+if (restoredFrom) run("UPDATE rooms SET active_at=? WHERE owner='host'", Date.now()) // 되돌린 날부터 다시 세요 (되살린 방이 켜지자마자 또 지워지지 않게)
 sweep()
-setInterval(sweep, 3_600_000).unref()
+every(3_600_000, sweep)
 
 // 만료된 관리자 로그인 · 풀린 잠금 치우기
 setInterval(() => {
@@ -710,6 +856,7 @@ function roomView(room, { admin = false, voterId = null, role = null } = {}) {
       practice: !!it.practice,
       outcome: it.status === 'closed' ? outcomeOf(it) : null,
       seconds: it.seconds,
+      extra: it.extra,
       status: it.status,
       closesAt: it.closes_at,
       paused: !!it.paused,
@@ -738,7 +885,7 @@ function roomView(room, { admin = false, voterId = null, role = null } = {}) {
       mine: voterId ? !!get('SELECT 1 x FROM participation WHERE item_id=? AND voter_id=?', it.id, voterId) : null,
     }
   })
-  const voters = all('SELECT id FROM voters WHERE room_id=?', room.id)
+  const voters = votersOf(room.id)
   const view = {
     now,
     org: { ...org(), logo: room.logo || org().logo },
@@ -747,7 +894,7 @@ function roomView(room, { admin = false, voterId = null, role = null } = {}) {
     // 기다리는 동안 보여 줄 것: 주제가 몇 개 중 몇 개 끝났는지, 다음 주제 제목
     agenda: { ...get("SELECT COUNT(*) total, COALESCE(SUM(status='closed'), 0) done FROM items WHERE room_id=?", room.id), next: get("SELECT title FROM items WHERE room_id=? AND status='draft' ORDER BY pos, id LIMIT 1", room.id)?.title ?? null },
     // 예약된 다음 주제가 열리는 때 (기다리는 사람에게 알려 줘요)
-    nextOpenAt: get("SELECT MIN(open_at) t FROM items WHERE room_id=? AND status='draft'", room.id).t,
+    nextOpenAt: get("SELECT MIN(open_at) t FROM items WHERE room_id=? AND status='draft' AND open_at>?", room.id, now).t,
     present: voters.filter((v) => isPresent(room, v.id, now)).length,
     items,
   }
@@ -763,7 +910,7 @@ function roomView(room, { admin = false, voterId = null, role = null } = {}) {
       room.observer_key = randomBytes(16).toString('hex')
       run('UPDATE rooms SET observer_key=? WHERE id=?', room.observer_key, room.id)
     }
-    view.admin = { mark: auditMark(), observerKey: room.observer_key, rehearsalOf: room.rehearsal ?? null, archived: !!room.archived, hasLogo: !!room.logo, role, cohost: !!room.cohost_hash, canBlock: role === 'admin' && !!room.creator, owner: room.owner, expiresAt: room.owner === 'host' ? room.active_at + KEEP_DAYS * 86_400_000 : null, id: room.id, capacity: room.capacity, seconds: room.seconds, grace: room.grace, closeAll: !!room.close_all, screenKey: room.screen_key, codes: { total: c.total, used: c.used } }
+    view.admin = { mark: auditMark(), observerKey: room.observer_key, rehearsalOf: room.rehearsal ?? null, archived: !!room.archived, hasLogo: !!room.logo, role, cohost: !!room.cohost_hash, canBlock: role === 'admin' && !!room.creator, owner: room.owner, expiresAt: expiresAt(room), id: room.id, capacity: room.capacity, seconds: room.seconds, grace: room.grace, closeAll: !!room.close_all, screenKey: room.screen_key, codes: { total: c.total, used: c.used } }
   }
   return view
 }
@@ -782,10 +929,23 @@ function imageKind(buf) {
   return null
 }
 const LOGO_NAME = /^(logo|room)-[a-f0-9]{16}\.(png|jpg|webp)$/
-const dropLogo = async () => {
-  const old = setting('logo').slice('/uploads/'.length)
-  if (LOGO_NAME.test(old)) await unlink(join(UPLOADS, old)).catch(() => {})
-  setSetting('logo', '')
+const photoFile = (path) => join(UPLOADS, path.slice('/uploads/'.length))
+function dropPhoto(path) {
+  if (path && LOGO_NAME.test(path.slice('/uploads/'.length))) rmSync(photoFile(path), { force: true })
+}
+/** 올린 사진을 적고 주소를 돌려줘요. 이름은 서버가 지어요 (올린 이름은 쓰지 않아요) */
+async function savePhoto(req, prefix) {
+  const buf = await readRaw(req, MAX_LOGO).catch(() => {
+    throw new Bad(413, `사진이 너무 커요 (${MAX_LOGO / 1024 / 1024}MB 까지)`)
+  })
+  const kind = imageKind(buf)
+  if (!kind) throw new Bad(415, 'PNG · JPG · WebP 사진만 올릴 수 있어요')
+  const path = `/uploads/${prefix}-${randomBytes(8).toString('hex')}.${kind}`
+  await writeFile(photoFile(path), buf).catch((e) => {
+    dropPhoto(path)
+    throw e
+  })
+  return path
 }
 
 // ── /api ─────────────────────────────────────────────────
@@ -802,13 +962,12 @@ function sameSite(req) {
 }
 
 // 막을 낱말: 누구나 만드는 방(방장 방)의 이름 · 주제에만 걸러요.
-const plain = (t) => String(t).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '') // 글자 · 숫자만 남겨요 (바.보 · 바 보 · 바~보 → 바보)
+const plain = (t) => String(t).toLowerCase().replace(HIDDEN, '').replace(/[^\p{L}\p{N}]/gu, '') // 글자 · 숫자만 남겨요 (바.보 · 바 보 · 바~보 → 바보)
 const bannedWords = () => setting('banned').split('\n').map(plain).filter((w) => w.length >= 2)
 function decent(...texts) {
   const words = bannedWords()
-  if (!words.length) return
-  const flat = plain(texts.join(''))
-  if (words.some((w) => flat.includes(w))) throw new Bad(400, '쓸 수 없는 말이 들어 있어요. 다른 말로 바꿔 주세요.')
+  // 칸마다 따로 봐요. 이어 붙이면 앞 선택지의 끝과 뒤 선택지의 처음이 만나 멀쩡한 말이 걸려요
+  if (words.length && texts.map(plain).some((t) => words.some((w) => t.includes(w)))) throw new Bad(400, '쓸 수 없는 말이 들어 있어요. 다른 말로 바꿔 주세요.')
 }
 // 방을 만든 접속 주소는 그대로 두지 않고, 이 서버만 아는 값과 섞어 알아볼 수 없게 바꿔 둬요 (같은 곳인지만 견줄 수 있어요)
 if (!setting('salt')) setSetting('salt', randomBytes(16).toString('hex'))
@@ -829,17 +988,24 @@ const bumpHour = (key) => {
   created.set(key, c && c.until > Date.now() ? { n: c.n + 1, until: c.until } : { n: 1, until: Date.now() + 3_600_000 })
 }
 
+/** 이미 있는 방의 비밀번호 봉하기. 계산하는 동안 서버가 멈춰서, 방마다 한 시간에 30번까지만 해요 */
+function newPass(room, p) {
+  if (overHour(`pass|${room.id}`, 30)) throw new Bad(429, '비밀번호를 너무 자주 바꿨어요. 한 시간 뒤에 다시 해 주세요.')
+  bumpHour(`pass|${room.id}`)
+  return hashPass(p)
+}
+
 function itemFields(b, room) {
   if (!Array.isArray(b.options)) throw new Bad(400, '선택지를 적어 주세요')
   const options = b.options.map((o) => text(o, '선택지', 80))
   if (options.length < 2 || options.length > 30) throw new Bad(400, '선택지는 2개부터 30개까지예요')
-  if (new Set(options).size !== options.length) throw new Bad(400, '같은 선택지가 두 번 있어요')
+  if (new Set(options.map(looks)).size !== options.length) throw new Bad(400, '같은 선택지가 두 번 있어요')
   if (room.owner === 'host') decent(String(b.title), String(b.note ?? ''), ...options)
   return {
     title: text(b.title, '주제 제목', 100),
     note: b.note ? text(b.note, '설명', 300) : '',
     maxPick: int(b.maxPick ?? 1, '고를 수 있는 개수', 1, options.length),
-    seconds: int(b.seconds ?? room.seconds, '제한 시간', 0, 3600),
+    seconds: int(b.seconds > 3600 ? 3600 : b.seconds ?? room.seconds, '제한 시간', 0, 3600), // 1.1.0 전에는 늘린 시간이 여기에 더해져 한 시간을 넘긴 주제 · 묶음이 남아 있어요
     // 통과 기준은 하나만 고르는 주제에서만 뜻이 있어요
     rule: ['majority', 'two_thirds'].includes(b.rule) && (b.maxPick ?? 1) === 1 ? b.rule : 'none',
     practice: bool(b.practice),
@@ -852,14 +1018,17 @@ function itemFields(b, room) {
 
 /** 주제를 방 맨 뒤에 더해요 (새로 만들기 · 복사 · 다시 고르기) */
 function addItem(roomId, f) {
+  // 주제가 아주 많은 방은 화면을 읽을 때마다 서버를 붙잡아요 (누구나 만드는 방에 수만 개를 넣으면 모두가 느려졌어요)
+  if (get('SELECT COUNT(*) n FROM items WHERE room_id=?', roomId).n >= 500) throw new Bad(409, '한 방에는 주제를 500개까지 둘 수 있어요. 새 방을 만들어 주세요.')
   return tx(() => {
     const pos = (get('SELECT MAX(pos) p FROM items WHERE room_id=?', roomId).p ?? 0) + 1
-    const id = Number(run('INSERT INTO items(room_id, pos, title, note, max_pick, seconds, rule, practice, quorum, basis, shuffle) VALUES(?,?,?,?,?,?,?,?,?,?,?)', roomId, pos, f.title, f.note, f.maxPick, f.seconds, f.rule, f.practice, f.quorum ?? 0, f.basis ?? 'voted', f.shuffle ?? 0).lastInsertRowid)
+    const id = Number(run('INSERT INTO items(room_id, pos, title, note, max_pick, seconds, rule, practice, quorum, basis, shuffle) VALUES(?,?,?,?,?,?,?,?,?,?,?)', roomId, pos, f.title, f.note, f.maxPick, Math.min(f.seconds, 3600), f.rule, f.practice, f.quorum ?? 0, f.basis ?? 'voted', f.shuffle ?? 0).lastInsertRowid)
     f.options.forEach((label, i) => run('INSERT INTO options(item_id, pos, label) VALUES(?,?,?)', id, i, label))
     return id
   })
 }
 
+const stampOf = (t) => kr(t).slice(0, 19).replace('T', ' ') // 내려받는 표에 적는 때: 2026-12-22 19:30:00
 // 표 계산 프로그램이 수식으로 읽지 않게 (= + - @ 로 시작하는 칸 앞에 ' 를 붙여요)
 const csvCell = (v) => {
   const t = String(v ?? '')
@@ -931,6 +1100,8 @@ async function api(req, res, url) {
   const dev = devOf(req)
   const who = dev ? `d:${dev}` : ip // 틀린 횟수를 세는 단위
   if (m !== 'GET' && !sameSite(req)) throw new Bad(403, '다른 사이트에서 온 요청은 받지 않아요')
+  // 보낸 내용을 먼저 다 받고 나서 시작해요. ‘아직 열지 않은 주제인지’ 를 본 다음에 기다리면, 일부러 천천히 보내는 사이에 주제가 열려도 고쳐져 버려요.
+  if (m !== 'GET' && isJson(req)) await (req.sent = readRaw(req, 64 * 1024)).catch(() => {}) // 너무 큰 것 등은 body() 가 알려요
   const ok = (obj = { ok: true }, headers) => json(res, 200, obj, headers)
 
   if (path === '/api/org' && m === 'GET') return ok(org(), mintDev(req, ip))
@@ -983,7 +1154,7 @@ async function api(req, res, url) {
     const wide = `join|${who}` // 방 번호를 바꿔 가며 찍어 보는 것도 막아요 (같은 주소에서 틀린 횟수를 통틀어 세요)
     guard(key)
     guard(wide)
-    const room = roomByCode(code)
+    let room = roomByCode(code)
     // 방이 없을 때와 비밀번호가 틀렸을 때를 같은 말로 답해요 (방 번호를 떠보지 못하게)
     const wrong = () => {
       failed(key, JOIN_LOCK_AFTER, JOIN_LOCK_MS)
@@ -994,26 +1165,43 @@ async function api(req, res, url) {
     if (room.pass_hash) {
       if (!(typeof b.password === 'string' && b.password.length <= 100)) throw wrong()
       // 무거운 계산은 처음 맞힌 사람 한 번만: 그 뒤로는 이번에 켜진 동안만 쓰는 열쇠로 봉한 값과 견줘요 (틀린 비밀번호는 늘 무거운 계산)
-      const quick = passOk.get(room.id)
-      const mac = createHmac('sha256', PASS_KEY).update(b.password).digest('hex')
-      if (!(quick?.hash === room.pass_hash && same(quick.mac, mac))) {
-        if (!(await checkPass(b.password, room.pass_hash))) throw wrong()
+      const typed = clean(b.password)
+      const mac = createHmac('sha256', PASS_KEY).update(typed).digest('hex')
+      const { id, pass_hash: hash } = room
+      await inTurn(wide, async () => {
+        guard(key)
+        guard(wide)
+        const quick = passOk.get(id)
+        if (quick?.hash === hash && same(quick.mac, mac)) return
+        if (!(await checkPass(typed, hash))) throw wrong()
         if (passOk.size > 5000) passOk.clear()
-        passOk.set(room.id, { hash: room.pass_hash, mac })
-      }
+        passOk.set(id, { hash, mac })
+      })
+      room = roomByCode(code)
+      if (room?.pass_hash !== hash) throw wrong() // 그 사이에 지워졌거나 비밀번호가 바뀌었을 수 있어요
     }
 
-    const mine = voterOf(req)
-    if (mine?.room_id === room.id && room.mode === 'simple') return ok()
+    // 이 방에 들어왔던 표시가 있으면 (다른 방에 다녀왔어도) 그 사람으로 이어 가요
+    const held = ticketsOf(req)
+    const back = held.find((t) => holderOf(t)?.room_id === room.id)
+    if (back && room.mode === 'simple') {
+      touch(room.id)
+      return ok({ ok: true }, ticketCookie(req, back, held))
+    }
 
     const token = randomBytes(32).toString('hex')
-    const expires = Date.now() + VOTER_SESSION_MS
+    const expires = voterUntil()
     if (room.mode === 'strict') {
       const entry = get('SELECT * FROM codes WHERE room_id=? AND code=?', room.id, cleanCode(b.entryCode))
       if (!entry) throw wrong()
       if (entry.voter_id) {
         // 입장 코드는 한 번만 써요. 이미 쓴 코드는, 그 코드로 들어와 있는 바로 그 기기만 그대로 이어 가요.
-        if (mine?.id === entry.voter_id) return ok()
+        const mine = held.find((t) => holderOf(t)?.id === entry.voter_id)
+        if (mine) {
+          run('UPDATE codes SET reopen=0 WHERE room_id=? AND code=?', room.id, entry.code) // 다시 열어 준 코드를 원래 기기가 썼으면 거기서 닫아요
+          touch(room.id)
+          return ok({ ok: true }, ticketCookie(req, mine, held))
+        }
         // 다른 기기에서 다시 넣으면 막아요 (코드를 훔쳐보거나 사진 찍어 가도 남의 자리를 빼앗지 못해요).
         // 진행자가 실물 코드를 보고 ‘다시 열기’를 해 준 경우에만 한 번 더 들어올 수 있고, 들어오면 다시 닫혀요. 픽 기록은 그대로라 한 번만 픽해요.
         if (!entry.reopen) {
@@ -1040,24 +1228,34 @@ async function api(req, res, url) {
       if (!room.rehearsal) bumpStat('voters')
     }
     fails.delete(key)
+    touch(room.id)
     const me = get('SELECT id FROM voters WHERE token_hash=?', sha(token))
     seen(room.id, me.id).lastSeen = Date.now() // 막 들어온 사람은 화면이 연결될 때까지 자리에 있는 것으로 봐요
     ping(room.id)
-    return ok({ ok: true }, { 'Set-Cookie': setCookie(req, 'mp_voter', token, VOTER_SESSION_MS, 'Lax') })
+    return ok({ ok: true }, ticketCookie(req, token, held))
   }
 
   if (path === '/api/me' && m === 'GET') {
     const v = voterOf(req)
     const room = v && roomById(v.room_id)
     if (!room) return json(res, 401, { error: '입장이 필요해요' })
-    return ok(roomView(room, { voterId: v.id }))
+    seen(room.id, v.id).lastSeen = Date.now() + 5000 // 실시간 연결이 안 되는 사람은 4초마다 읽어요: 다음에 읽을 때까지는 자리에 있는 것으로 (안 그러면 고르는 중에 ‘모두 픽함’ 으로 마감돼요)
+    const view = roomView(room, { voterId: v.id })
+    // 방을 쓰는 동안에는 입장 표시의 기간을 늘려 줘요 (며칠에 한 번 모이는 방 · 오래 열어 둔 주제에서 다른 사람이 되어 버리지 않게. 하루에 한 번만 적어요)
+    // 뒤에 열거나 마감하기로 정해 둔 주제가 있으면 그다음 날까지 (아직 안 열린 주제는 참여자 화면에 없어서 따로 찾아요)
+    const planned = get("SELECT MAX(MAX(COALESCE(open_at, 0), COALESCE(close_at, 0))) t FROM items WHERE room_id=? AND status!='closed'", room.id).t ?? 0
+    const until = Math.max(voterUntil(), planned + DAY)
+    if (until - v.expires_at < Math.min(DAY, VOTER_SESSION_MS / 2)) return ok(view)
+    run('UPDATE voters SET expires_at=? WHERE id=?', until, v.id)
+    const held = ticketsOf(req)
+    return ok(view, ticketCookie(req, held[0], held))
   }
 
   if (path === '/api/leave' && m === 'POST') {
     const v = voterOf(req)
     const room = v && roomById(v.room_id)
     if (room && !room.closed) throw new Bad(409, '진행 중인 방에서는 나갈 수 없어요')
-    return ok({ ok: true }, { 'Set-Cookie': setCookie(req, 'mp_voter', '', 0, 'Lax') })
+    return ok({ ok: true }, ticketCookie(req, '', ticketsOf(req)))
   }
 
   // 조용한 손들기: 질문 있어요 · 더 설명해 주세요 (같은 것을 다시 누르면 내려요)
@@ -1099,6 +1297,7 @@ async function api(req, res, url) {
       if (b.options.length === 0) run('UPDATE items SET abstain=abstain+1 WHERE id=?', item.id)
       else for (const id of b.options) run('UPDATE options SET votes=votes+1 WHERE id=?', id)
     })
+    touch(v.room_id)
     if (roomById(v.room_id).live) ping(v.room_id)
     else tally(v.room_id)
     return ok()
@@ -1177,7 +1376,8 @@ async function api(req, res, url) {
       if (!asScreen && !asBoss) throw new Bad(403, '볼 수 없는 방이에요')
       return ok({ ...roomView(room), siteUrl: SITE_URL })
     }
-    return openStream(req, res, room, asVoter && !asScreen ? v.id : null)
+    // 진행 화면(host)의 연결은 참여자로 세지 않아요: 같은 브라우저로 참여해 본 방장이 진행 화면만 켜 둬도 ‘아직 안 고른 사람’ 이 되어 저절로 마감되지 않던 것
+    return openStream(req, res, room, asVoter && !asScreen && !(asBoss && url.searchParams.has('host')) ? v.id : null)
   }
 
   // ── 관리자 ──
@@ -1192,22 +1392,25 @@ async function api(req, res, url) {
     const trusted = !!dev && typeof b.id === 'string' && !!get('SELECT 1 x FROM trusted WHERE name=? AND dev=?', b.id.slice(0, 40), dev)
     const key = trusted ? `admin|d:${dev}` : `admin|${ip}`
     guard(key)
-    // 아이디 · 비밀번호를 둘 다 끝까지 견줘요 (어느 쪽이 틀렸는지 시간으로 새지 않게)
-    const typed = typeof b.id === 'string' && typeof b.password === 'string' && b.id.length <= 40 && b.password.length <= 100
-    const top = typed && [same(b.id, ADMIN_ID), same(b.password, ADMIN_PASSWORD)].every(Boolean)
-    // 더한 관리자: 없는 아이디여도 같은 계산을 해서 걸리는 시간으로 아이디가 있는지 알 수 없게 해요
-    const extra = typed && !top ? get('SELECT * FROM admins WHERE name=?', b.id) : null
-    const good = top || (typed && (await checkPass(b.password, extra?.pass_hash ?? DUMMY_HASH)) && !!extra)
-    if (!good) {
+    const { name, top } = await inTurn(key, async () => {
+      guard(key)
+      // 아이디 · 비밀번호를 둘 다 끝까지 견줘요 (어느 쪽이 틀렸는지 시간으로 새지 않게)
+      const typed = typeof b.id === 'string' && typeof b.password === 'string' && b.id.length <= 40 && b.password.length <= 100
+      if (typed && [same(b.id, ADMIN_ID), same(b.password, ADMIN_PASSWORD)].every(Boolean)) return { name: ADMIN_ID, top: true }
+      // 더한 관리자: 없는 아이디여도 같은 계산을 해서 걸리는 시간으로 아이디가 있는지 알 수 없게 해요
+      const extra = typed ? get('SELECT * FROM admins WHERE name=?', b.id) : null
+      const right = typed && (await checkPass(clean(b.password), extra?.pass_hash ?? DUMMY_HASH)) && !!extra
+      // 계산하는 사이에 빠졌거나 비밀번호가 바뀐 관리자는 못 들어와요
+      if (right && get('SELECT pass_hash FROM admins WHERE id=?', extra.id)?.pass_hash === extra.pass_hash) return { name: extra.name, top: false }
       failed(key, LOCK_AFTER, LOCK_MS)
       audit('관리자 로그인 실패', { 주소: ip })
       throw new Bad(401, '아이디나 비밀번호가 달라요')
-    }
+    })
     fails.delete(key)
-    if (dev) run('INSERT OR REPLACE INTO trusted(name, dev, at) VALUES(?,?,?)', top ? ADMIN_ID : extra.name, dev, Date.now())
+    if (dev) run('INSERT OR REPLACE INTO trusted(name, dev, at) VALUES(?,?,?)', name, dev, Date.now())
     const token = randomBytes(32).toString('hex')
-    adminSessions.set(sha(token), { until: Date.now() + ADMIN_SESSION_MS, name: top ? ADMIN_ID : extra.name, top })
-    audit('관리자 로그인', { 누가: top ? ADMIN_ID : extra.name, 주소: ip })
+    adminSessions.set(sha(token), { until: Date.now() + ADMIN_SESSION_MS, name, top })
+    audit('관리자 로그인', { 누가: name, 주소: ip })
     return ok({ ok: true }, { 'Set-Cookie': setCookie(req, 'mp_admin', token, ADMIN_SESSION_MS, 'Strict') })
   }
 
@@ -1243,19 +1446,24 @@ async function api(req, res, url) {
     const room = roomByCode(code)
     // 이 방에 한 번 제대로 들어왔던 기기는 따로 세요 (같은 곳의 다른 사람이 일부러 틀려도 진행자가 잠기지 않게)
     const known = !!dev && !!room && !!get('SELECT 1 x FROM trusted WHERE name=? AND dev=?', `room:${room.id}`, dev)
-    const key = known ? `host|d:${dev}|${code}` : `host|${ip}|${code}`
+    const line = known ? `host|d:${dev}` : `host|${ip}`
+    const key = `${line}|${code}`
     guard(key)
-    // 방장 비밀번호면 방장, 공동 진행자 비밀번호면 공동 진행자로 들어가요 (둘 다 끝까지 견줘요)
-    const pw = typeof b.hostPassword === 'string' && b.hostPassword.length <= 100 ? b.hostPassword : null
-    const asHost = !!pw && (await checkPass(pw, room?.host_hash ?? DUMMY_HASH)) && !!room?.host_hash
-    const asCo = !!pw && (await checkPass(pw, room?.cohost_hash ?? DUMMY_HASH)) && !!room?.cohost_hash
-    if (!asHost && !asCo) {
+    const role = await inTurn(line, async () => {
+      guard(key)
+      // 방장 비밀번호면 방장, 공동 진행자 비밀번호면 공동 진행자로 들어가요 (둘 다 끝까지 견줘요)
+      const pw = typeof b.hostPassword === 'string' && b.hostPassword.length <= 100 ? clean(b.hostPassword) : null
+      const asHost = !!pw && (await checkPass(pw, room?.host_hash ?? DUMMY_HASH)) && !!room?.host_hash
+      const asCo = !!pw && (await checkPass(pw, room?.cohost_hash ?? DUMMY_HASH)) && !!room?.cohost_hash
+      const now = room && roomById(room.id) // 계산하는 사이에 방이 지워졌거나 비밀번호가 바뀌었으면 못 들어와요
+      if (asHost && now?.host_hash === room.host_hash) return 'host'
+      if (asCo && now?.cohost_hash === room.cohost_hash) return 'cohost'
       failed(key, LOCK_AFTER, LOCK_MS)
       throw new Bad(401, '방 번호나 비밀번호를 다시 확인해 주세요')
-    }
+    })
     fails.delete(key)
     if (dev) run('INSERT OR REPLACE INTO trusted(name, dev, at) VALUES(?,?,?)', `room:${room.id}`, dev, Date.now())
-    return ok({ id: room.id, role: asHost ? 'host' : 'cohost' }, hostCookie(req, room.id, asHost ? 'host' : 'cohost'))
+    return ok({ id: room.id, role }, hostCookie(req, room.id, role))
   }
 
   if (path === '/api/host/logout' && m === 'POST') {
@@ -1279,9 +1487,9 @@ async function api(req, res, url) {
   }
   /** 이 방을 진행할 수 있는지. 누구로서인지 돌려줘요: 'admin' · 'host' · 'cohost' */
   const mayManage = (room) => {
-    if (admin) return 'admin'
-    if (hs.roomId !== room.id) throw new Bad(403, '이 방의 진행자만 할 수 있어요')
-    return hs.role
+    if (!admin && hs.roomId !== room.id) throw new Bad(403, '이 방의 진행자만 할 수 있어요')
+    if (m !== 'GET') touch(room.id) // 주제를 더하거나 고치는 것도 방을 쓰는 것이에요 (자동 삭제는 마지막으로 쓴 날부터 세요)
+    return admin ? 'admin' : hs.role
   }
   /** 방 지우기 · 끝내기 · 설정 바꾸기는 방장(과 관리자)만. 공동 진행자는 주제 진행만 해요. */
   const ownerOnly = (room) => {
@@ -1323,13 +1531,13 @@ async function api(req, res, url) {
     return ok({
       live: all("SELECT i.id, i.title, i.closes_at AS closesAt, i.paused, r.id AS roomId, r.title AS room, r.code FROM items i JOIN rooms r ON r.id=i.room_id WHERE i.status='open' ORDER BY i.opened_at").map((x) => {
         const room = roomById(x.roomId)
-        return { ...x, voted: votedCount(x.id), joined: joinedCount(x.roomId), present: all('SELECT id FROM voters WHERE room_id=?', x.roomId).filter((v) => isPresent(room, v.id, now)).length }
+        return { ...x, voted: votedCount(x.id), joined: joinedCount(x.roomId), present: votersOf(x.roomId).filter((v) => isPresent(room, v.id, now)).length }
       }),
       scheduled: all("SELECT i.title, i.open_at AS openAt, r.id AS roomId, r.title AS room FROM items i JOIN rooms r ON r.id=i.room_id WHERE i.status='draft' AND i.open_at IS NOT NULL ORDER BY i.open_at LIMIT 10"),
       rooms: get('SELECT COUNT(*) total, SUM(closed=0 AND archived=0) active, SUM(archived) archived FROM rooms'),
       today: get('SELECT * FROM stats WHERE day=?', today()) ?? { rooms: 0, voters: 0, items: 0, votes: 0 },
       reportsOpen: get('SELECT COUNT(*) n FROM reports WHERE handled=0').n,
-      expiring: all("SELECT id, title, code, active_at + ? AS expiresAt FROM rooms WHERE owner='host' AND archived=0 AND active_at + ? < ? ORDER BY active_at LIMIT 10", KEEP_DAYS * 86_400_000, KEEP_DAYS * 86_400_000, now + 2 * 86_400_000),
+      expiring: expiring(now + 2 * DAY).slice(0, 10).map((r) => ({ id: r.id, title: r.title, code: r.code, expiresAt: expiresAt(r) })),
       server: { version: VERSION, node: process.version, upSince: BOOT, connections: streamCount, maxConnections: MAX_STREAMS, dbBytes: statSync(DB_FILE).size, backups: files.length, lastBackup: files.at(-1) ?? null, publicRooms: PUBLIC_ROOMS, keepDays: KEEP_DAYS, https: isHttps(req), auditIntact: auditIntact() },
     })
   }
@@ -1344,19 +1552,29 @@ async function api(req, res, url) {
     if (me.top) throw new Bad(400, '최고 관리자의 비밀번호는 .env 의 ADMIN_PASSWORD 에서 바꿔요')
     const b = await body(req)
     const mine = get('SELECT * FROM admins WHERE name=?', me.name)
-    if (!mine || typeof b.current !== 'string' || b.current.length > 100 || !(await checkPass(b.current, mine.pass_hash))) {
-      failed(`admin|${ip}`, LOCK_AFTER, LOCK_MS)
-      throw new Bad(401, '지금 비밀번호가 달라요')
+    const key = `pw|${me.name}` // 로그인과 따로 세요 (여기서 틀렸다고 같은 곳의 다른 관리자가 로그인하지 못하게 되면 안 돼요)
+    guard(key)
+    const right = !!mine && typeof b.current === 'string' && b.current.length <= 100 && (await checkPass(clean(b.current), mine.pass_hash))
+    guard(key)
+    if (!right) {
+      failed(key, LOCK_AFTER, LOCK_MS)
+      throw new Bad(403, '지금 비밀번호가 달라요')
     }
     run('UPDATE admins SET pass_hash=?, own_pass=1 WHERE id=?', hashPass(text(b.next, '새 비밀번호', 100, 8)), mine.id)
+    fails.delete(key)
+    // 다른 기기에 남아 있는 예전 로그인은 모두 풀어요 (지금 이 화면만 남겨요)
+    const here = sha(cookieOf(req, 'mp_admin'))
+    for (const [t, x] of adminSessions) if (x.name === me.name && !x.top && t !== here) adminSessions.delete(t)
     audit('관리자 비밀번호 바꿈', {})
     return ok()
   }
 
   // ── 백업: 지금 만들기 · 내려받기 · 되돌리기 (저장 파일 전체라 최고 관리자만) ──
   // 저장 파일에는 마감 전 숫자도 들어 있어요. 픽이 열려 있는 동안 백업을 받아 가면 결과를 미리 볼 수 있으니 막아요 (연습 · 리허설 · 실시간 공개 방은 빼고)
+  // 어느 방의 어느 주제 때문인지 알려 줘요 (열어 둔 채 잊은 주제를 찾을 수 있게)
   const midPick = () => {
-    if (get("SELECT 1 x FROM items i JOIN rooms r ON r.id=i.room_id WHERE i.status='open' AND i.practice=0 AND r.live=0 AND r.rehearsal IS NULL")) throw new Bad(409, '픽이 열려 있는 동안에는 백업을 만들거나 내려받을 수 없어요 (마감 전 숫자가 들어 있어요). 마감한 뒤에 해 주세요.')
+    const x = get(SECRET)
+    if (x) throw new Bad(409, `픽이 열려 있는 동안에는 백업을 만들거나 내려받을 수 없어요 (마감 전 숫자가 들어 있어요). ‘${x.room}’ 방의 ‘${x.title}’ 주제를 마감한 뒤에 해 주세요.`)
   }
   if (path === '/api/admin/backups' && m === 'GET') {
     adminOnly()
@@ -1377,9 +1595,13 @@ async function api(req, res, url) {
       midPick()
       audit('백업 내려받음', { 파일: r0[1] })
       res.writeHead(200, { ...SECURITY, 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'Content-Length': statSync(file).size, 'Content-Disposition': `attachment; filename="${r0[1]}"` })
-      return createReadStream(file).pipe(res)
+      return createReadStream(file).on('error', () => res.destroy()).pipe(res)
     }
     if (r0[2] && m === 'POST') {
+      // 진행 중인 픽이 하나라도 있으면(연습 · 실시간 공개 방도) 받은 픽이 사라지니 먼저 마감하게 해요
+      const open = get("SELECT i.title, r.title AS room FROM items i JOIN rooms r ON r.id=i.room_id WHERE i.status='open' AND r.rehearsal IS NULL")
+      if (open) throw new Bad(409, `‘${open.room}’ 방의 ‘${open.title}’ 주제가 열려 있어요. 지금 되돌리면 받은 픽이 사라져요. 먼저 마감해 주세요.`)
+      if (!sound(file)) throw new Bad(409, '이 백업은 뜨다가 끊겨서 되돌릴 수 없어요. 다른 백업을 골라 주세요.')
       // 고른 백업을 ‘기다리는 파일’로 놓고 서버를 끄면, 다시 켜질 때 그것으로 바뀌어요 (도커가 바로 다시 켜요). 지금 파일은 backups/before-restore-… 로 남아요.
       copyFileSync(file, PENDING)
       writeFileSync(PENDING + '.txt', `${r0[1]} (${me.name})`)
@@ -1466,22 +1688,17 @@ async function api(req, res, url) {
 
   if (path === '/api/admin/logo' && m === 'POST') {
     adminOnly()
-    const buf = await readRaw(req, MAX_LOGO).catch(() => {
-      throw new Bad(413, `사진이 너무 커요 (${MAX_LOGO / 1024 / 1024}MB 까지)`)
-    })
-    const kind = imageKind(buf)
-    if (!kind) throw new Bad(415, 'PNG · JPG · WebP 사진만 올릴 수 있어요')
-    await dropLogo()
-    const name = `logo-${randomBytes(8).toString('hex')}.${kind}` // 이름은 서버가 지어요 (올린 이름은 쓰지 않아요)
-    await writeFile(join(UPLOADS, name), buf)
-    setSetting('logo', `/uploads/${name}`)
+    const logo = await savePhoto(req, 'logo')
+    dropPhoto(setting('logo'))
+    setSetting('logo', logo)
     audit('기관 로고 바꿈', {})
     return ok(org())
   }
 
   if (path === '/api/admin/logo' && m === 'DELETE') {
     adminOnly()
-    await dropLogo()
+    dropPhoto(setting('logo'))
+    setSetting('logo', '')
     audit('기관 로고 지움', {})
     return ok(org())
   }
@@ -1505,13 +1722,13 @@ async function api(req, res, url) {
     const rows = all(`SELECT id, at, action, detail FROM audit WHERE (action LIKE ? OR detail LIKE ?) AND at BETWEEN ? AND ? ORDER BY id DESC LIMIT ${csv ? 20_000 : 500}`, q, q, from, to)
     if (!csv) return ok({ intact: auditIntact(), ...auditMark(), sealed: !!AUDIT_SECRET, rows: rows.map((r) => ({ ...r, detail: JSON.parse(r.detail) })) })
     res.writeHead(200, { ...SECURITY, 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': 'attachment; filename="mypick-기록.csv"'.replace('기록', 'audit') })
-    return res.end('\ufeff' + [['번호', '때', '한 일', '누가', '자세히'], ...rows.map((r) => [r.id, new Date(r.at).toISOString(), r.action, JSON.parse(r.detail).누가 ?? '', r.detail])].map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n')
+    return res.end('\ufeff' + [['번호', '때', '한 일', '누가', '자세히'], ...rows.map((r) => [r.id, stampOf(r.at), r.action, JSON.parse(r.detail).누가 ?? '', r.detail])].map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n')
   }
 
   if (path === '/api/admin/rooms' && m === 'GET') {
     adminOnly()
     return ok({
-      rooms: all('SELECT * FROM rooms ORDER BY id DESC').map((r) => ({ id: r.id, code: r.code, title: r.title, mode: r.mode, createdAt: r.created_at, owner: r.owner, expiresAt: r.owner === 'host' && !r.archived ? r.active_at + KEEP_DAYS * 86_400_000 : null, archived: !!r.archived, rehearsal: !!r.rehearsal, tone: r.tone, liveItem: get("SELECT title FROM items WHERE room_id=? AND status='open'", r.id)?.title ?? null, present: (presence.get(r.id) ? [...presence.get(r.id).values()].filter((p) => p.conns > 0).length : 0), closed: !!r.closed, joined: joinedCount(r.id), items: get('SELECT COUNT(*) n FROM items WHERE room_id=?', r.id).n })),
+      rooms: all('SELECT * FROM rooms ORDER BY id DESC').map((r) => ({ id: r.id, code: r.code, title: r.title, mode: r.mode, createdAt: r.created_at, owner: r.owner, expiresAt: expiresAt(r), archived: !!r.archived, rehearsal: !!r.rehearsal, tone: r.tone, liveItem: get("SELECT title FROM items WHERE room_id=? AND status='open'", r.id)?.title ?? null, present: (presence.get(r.id) ? [...presence.get(r.id).values()].filter((p) => p.conns > 0).length : 0), closed: !!r.closed, joined: joinedCount(r.id), items: get('SELECT COUNT(*) n FROM items WHERE room_id=?', r.id).n })),
     })
   }
 
@@ -1532,7 +1749,8 @@ async function api(req, res, url) {
       const f = roomFields(b)
       // 픽이 열려 있는 동안에는 받은 픽 공개 방식을 못 바꿔요 (도중에 켜서 엿보지 못하게)
       if (f.live !== room.live && get("SELECT 1 x FROM items WHERE room_id=? AND status='open'", room.id)) throw new Bad(409, '픽이 열려 있는 동안에는 결과 공개 방식을 바꿀 수 없어요')
-      const pass = b.clearPassword ? null : f.password ? hashPass(f.password) : room.pass_hash
+      if (room.owner === 'host' && f.title !== room.title) decent(f.title)
+      const pass = b.clearPassword ? null : f.password ? newPass(room, f.password) : room.pass_hash
       run('UPDATE rooms SET title=?, pass_hash=?, capacity=?, live=?, seconds=?, grace=?, close_all=?, easy=? WHERE id=?', f.title, pass, f.capacity, f.live, f.seconds, f.grace, f.closeAll, f.easy, room.id)
       audit('방 설정 바꿈', { 방: room.id, 이름: f.title, 실시간공개: !!f.live, 정원: f.capacity, 비밀번호바꿈: pass !== room.pass_hash })
       ping(room.id)
@@ -1550,7 +1768,7 @@ async function api(req, res, url) {
     const room = roomById(r[1])
     if (!room) throw new Bad(404, '없는 방이에요')
     mayManage(room)
-    const rows = [['방 이름', room.title], ['방 번호', room.code], ['내려받은 때', new Date().toISOString()], [], ['주제', '선택지', '받은 픽', '픽한 사람', '들어온 사람', '건너뜀', '마감 까닭', '통과 여부', '결과 확인 코드']]
+    const rows = [['방 이름', room.title], ['방 번호', room.code], ['내려받은 때', stampOf()], [], ['주제', '선택지', '받은 픽', '픽한 사람', '들어온 사람', '건너뜀', '마감 까닭', '통과 여부', '결과 확인 코드']]
     for (const it of all("SELECT * FROM items WHERE room_id=? AND status='closed' ORDER BY pos, id", room.id)) {
       const verdict = { pass: '통과', fail: '통과 못 함' }[outcomeOf(it)] ?? ''
       for (const o of all('SELECT label, votes FROM options WHERE item_id=? ORDER BY pos', it.id)) rows.push([it.practice ? `(연습) ${it.title}` : it.title, o.label, o.votes, it.voted, it.eligible, it.abstain, it.reason, verdict, it.proof])
@@ -1559,7 +1777,7 @@ async function api(req, res, url) {
     return res.end('\ufeff' + rows.map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n')
   }
 
-  if ((r = /^\/api\/admin\/rooms\/(\d+)\/(lock|close|codes|items|cohost|block|clone|archive|keep|screen|order|logo|rehearse|hands)$/.exec(path))) {
+  if ((r = /^\/api\/admin\/rooms\/(\d+)\/(lock|close|reopen|codes|items|cohost|block|clone|archive|keep|screen|order|logo|rehearse|hands)$/.exec(path))) {
     const room = roomById(r[1])
     if (!room) throw new Bad(404, '없는 방이에요')
     mayManage(room)
@@ -1608,15 +1826,13 @@ async function api(req, res, url) {
       const archived = bool((await body(req)).archived)
       if (archived && !room.closed) throw new Bad(409, '끝낸 방만 보관할 수 있어요. 먼저 ‘방 끝내기’를 눌러 주세요.')
       run('UPDATE rooms SET archived=? WHERE id=?', archived, room.id)
-      if (!archived) touch(room.id)
       audit(archived ? '방 보관' : '방 보관 풂', { 방: room.id, 이름: room.title })
       return ok()
     }
 
     // 자동 삭제 미루기: 오늘부터 다시 세요
     if (what === 'keep' && m === 'POST') {
-      adminOnly()
-      touch(room.id)
+      adminOnly() // 오늘 쓴 것으로 적는 일은 mayManage 가 이미 했어요
       audit('자동 삭제 미룸', { 방: room.id, 이름: room.title })
       ping(room.id)
       return ok()
@@ -1627,7 +1843,7 @@ async function api(req, res, url) {
       const b = await body(req)
       if (!['auto', 'join', 'result', 'notice'].includes(b.mode)) throw new Bad(400, '큰 화면에 띄울 것을 골라 주세요')
       const notice = b.mode === 'notice' ? text(b.notice, '공지', 120) : room.screen_notice
-      if (room.owner === 'host') decent(notice)
+      if (room.owner === 'host' && b.mode === 'notice') decent(notice)
       run('UPDATE rooms SET screen_mode=?, screen_notice=? WHERE id=?', b.mode, notice, room.id)
       ping(room.id)
       return ok()
@@ -1653,24 +1869,11 @@ async function api(req, res, url) {
         ping(room.id)
         return ok()
       }
-      let logo = null
-      let buf = null
-      let kind = null
-      if (m === 'POST') {
-        buf = await readRaw(req, MAX_LOGO).catch(() => {
-          throw new Bad(413, `사진이 너무 커요 (${MAX_LOGO / 1024 / 1024}MB 까지)`)
-        })
-        kind = imageKind(buf)
-        if (!kind) throw new Bad(415, 'PNG · JPG · WebP 사진만 올릴 수 있어요')
-      }
-      // 새 사진이 괜찮은 것을 확인한 뒤에 옛 사진을 지워요 (잘못된 파일을 올렸다고 있던 로고가 사라지면 안 돼요)
-      if (room.logo && LOGO_NAME.test(room.logo.slice('/uploads/'.length))) rmSync(join(UPLOADS, room.logo.slice('/uploads/'.length)), { force: true })
-      if (m === 'POST') {
-        const name = `room-${randomBytes(8).toString('hex')}.${kind}`
-        await writeFile(join(UPLOADS, name), buf)
-        logo = `/uploads/${name}`
-      }
-      run('UPDATE rooms SET logo=? WHERE id=?', logo, room.id)
+      const logo = m === 'POST' ? await savePhoto(req, 'room') : null
+      // 옛 사진은 새 사진을 다 적은 뒤에 지워요 (잘못된 파일을 올렸다고 있던 로고가 사라지면 안 돼요).
+      // 받는 사이에 다른 사진으로 바뀌었거나 방이 지워졌을 수 있어서, 지금 걸린 것을 보고 지워요 (안 그러면 아무도 안 쓰는 사진이 쌓여요)
+      const old = roomById(room.id)?.logo
+      dropPhoto(run('UPDATE rooms SET logo=? WHERE id=?', logo, room.id).changes ? old : logo)
       ping(room.id)
       return ok()
     }
@@ -1679,8 +1882,8 @@ async function api(req, res, url) {
     if (what === 'cohost' && m === 'POST') {
       ownerOnly(room)
       const pw = (await body(req)).password
-      run('UPDATE rooms SET cohost_hash=? WHERE id=?', pw ? hashPass(text(pw, '공동 진행자 비밀번호', 100, 6)) : null, room.id)
-      if (!pw) for (const [t, h] of hostSessions) if (h.roomId === room.id && h.role === 'cohost') hostSessions.delete(t)
+      run('UPDATE rooms SET cohost_hash=? WHERE id=?', pw ? newPass(room, text(pw, '공동 진행자 비밀번호', 100, 6)) : null, room.id)
+      for (const [t, h] of hostSessions) if (h.roomId === room.id && h.role === 'cohost') hostSessions.delete(t) // 바꿀 때도 예전 비밀번호로 들어온 사람은 나가요
       audit(pw ? '공동 진행자 비밀번호 정함' : '공동 진행자 없앰', { 방: room.id })
       return ok()
     }
@@ -1700,11 +1903,23 @@ async function api(req, res, url) {
     if (what === 'close' && m === 'POST') {
       ownerOnly(room)
       for (const it of all("SELECT * FROM items WHERE room_id=? AND status='open'", room.id)) closeItem(it, '진행자가 마감')
-      run('UPDATE rooms SET closed=1, locked=1 WHERE id=?', room.id)
-      touch(room.id)
+      // locked 2 = 방을 끝내면서 닫힌 입장 (1 = 진행자가 마감한 입장). 다시 열 때 끝내기 전 그대로 돌리려고 구분해요
+      run('UPDATE rooms SET closed=1, locked=CASE locked WHEN 0 THEN 2 ELSE locked END WHERE id=?', room.id)
       audit('방 끝냄', { 방: room.id })
       ping(room.id)
       return ok()
+    }
+
+    // 끝낸 방 다시 열기: 잘못 끝냈거나 다음 모임에 이어 쓸 때. 마감된 주제와 결과는 그대로예요.
+    if (what === 'reopen' && m === 'POST') {
+      ownerOnly(room)
+      if (!room.closed) throw new Bad(409, '끝나지 않은 방이에요')
+      if (room.archived) throw new Bad(409, '보관한 방이에요. 보관함에서 꺼낸 뒤에 다시 열어 주세요.')
+      const locked = bool(room.locked === 1)
+      run('UPDATE rooms SET closed=0, locked=? WHERE id=?', locked, room.id)
+      audit('방 다시 엶', { 방: room.id, 이름: room.title })
+      ping(room.id)
+      return ok({ ok: true, locked: !!locked })
     }
 
     // 든 손 모두 내리기 (대답을 마친 뒤)
@@ -1758,11 +1973,13 @@ async function api(req, res, url) {
       else {
         const f = itemFields(await body(req), room)
         tx(() => {
-          run('UPDATE items SET title=?, note=?, max_pick=?, seconds=?, rule=?, practice=?, quorum=?, basis=?, shuffle=? WHERE id=?', f.title, f.note, f.maxPick, f.seconds, f.rule, f.practice, f.quorum, f.basis, f.shuffle, item.id)
+          // 저장하는 그 순간에도 열지 않은 주제인지 다시 봐요
+          if (!run("UPDATE items SET title=?, note=?, max_pick=?, seconds=?, rule=?, practice=?, quorum=?, basis=?, shuffle=? WHERE id=? AND status='draft'", f.title, f.note, f.maxPick, f.seconds, f.rule, f.practice, f.quorum, f.basis, f.shuffle, item.id).changes) throw new Bad(409, '이미 열었던 주제는 고치거나 지울 수 없어요')
           run('DELETE FROM options WHERE item_id=?', item.id)
           f.options.forEach((label, i) => run('INSERT INTO options(item_id, pos, label) VALUES(?,?,?)', item.id, i, label))
         })
       }
+      ping(room.id)
       return ok()
     }
 
@@ -1827,9 +2044,9 @@ async function api(req, res, url) {
     if (act === 'extend' && m === 'POST') {
       const add = int((await body(req)).seconds, '늘릴 시간', 10, 600)
       if (item.status !== 'open' || !(item.closes_at || item.paused_left)) throw new Bad(409, '제한 시간이 있는 열린 주제만 늘릴 수 있어요')
-      if (item.seconds + add > 7200) throw new Bad(409, '더는 늘릴 수 없어요')
-      if (item.paused) run("UPDATE items SET paused_left=paused_left+?, seconds=seconds+? WHERE id=? AND status='open'", add * 1000, add, item.id)
-      else run("UPDATE items SET closes_at=closes_at+?, seconds=seconds+? WHERE id=? AND status='open'", add * 1000, add, item.id)
+      if (item.seconds + item.extra + add > 7200) throw new Bad(409, '더는 늘릴 수 없어요')
+      if (item.paused) run("UPDATE items SET paused_left=paused_left+?, extra=extra+? WHERE id=? AND status='open'", add * 1000, add, item.id)
+      else run("UPDATE items SET closes_at=closes_at+?, extra=extra+? WHERE id=? AND status='open'", add * 1000, add, item.id)
       audit('시간 연장', { 방: room.id, 주제: item.id, 제목: item.title, 늘린초: add })
       ping(room.id)
       return ok()
@@ -1859,15 +2076,14 @@ async function api(req, res, url) {
       const days = room.owner === 'host' ? KEEP_DAYS : 30
       const at = 'at' in b ? b.at : item.open_at
       const closeAt = 'closeAt' in b ? b.closeAt : item.close_at
-      for (const [t, name] of [[at, '여는 때'], [closeAt, '마감 때']]) {
-        if (t === null) continue
+      for (const [t, name] of [['at' in b ? at : null, '여는 때'], ['closeAt' in b ? closeAt : null, '마감 때']]) {
+        if (t === null) continue // 보내지 않은 것은 그대로 두니 다시 따지지 않아요 (여는 때가 지나 앞 주제를 기다리는 중에도 마감 때를 정할 수 있게)
         if (!Number.isInteger(t) || t <= Date.now()) throw new Bad(400, `${name}: 지금보다 뒤의 시각으로 정해 주세요`)
         if (t > Date.now() + days * 86_400_000) throw new Bad(400, `${name}: ${days}일 안으로 정해 주세요`)
       }
       if (at !== null && closeAt !== null && closeAt <= at) throw new Bad(400, '마감 때는 여는 때보다 뒤여야 해요')
-      if (at !== null || closeAt !== null) touch(room.id)
       run('UPDATE items SET open_at=?, close_at=? WHERE id=?', at, closeAt, item.id)
-      const iso = (t) => (t ? new Date(t).toISOString() : '없음')
+      const iso = (t) => (t ? kr(t) : '없음')
       audit(at || closeAt ? '주제 예약' : '주제 예약 취소', { 방: room.id, 주제: item.id, 제목: item.title, 여는때: iso(at), 마감때: iso(closeAt) })
       ping(room.id)
       return ok()
@@ -1974,6 +2190,11 @@ if (restoredFrom) {
     if (!now) run('INSERT INTO sqlite_sequence(name, seq) VALUES(?, ?)', name, seq)
     else if (now.seq < seq) run('UPDATE sqlite_sequence SET seq=? WHERE name=?', seq, name)
   }
+  // 백업을 뜬 뒤에 이미 지나간 예약은 지워요 (되돌리자마자 저절로 열리지 않게)
+  run("UPDATE items SET open_at=NULL WHERE status='draft' AND open_at<=?", Date.now())
+  // 그 사이에 바뀌거나 지워져서 없는 사진은 비워요 (깨진 그림으로 보이지 않게)
+  for (const r of all('SELECT id, logo FROM rooms WHERE logo IS NOT NULL')) if (!existsSync(photoFile(r.logo))) run('UPDATE rooms SET logo=NULL WHERE id=?', r.id)
+  if (setting('logo') && !existsSync(photoFile(setting('logo')))) setSetting('logo', '')
   audit('백업으로 되돌림', { 파일: restoredFrom })
 }
 

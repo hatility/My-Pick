@@ -40,11 +40,21 @@
   stroke: #ff8f86;
 }
 .sc-room {
+  display: -webkit-box;
+  -webkit-line-clamp: 2; /* 방 이름이 아주 길면 두 줄까지만 (옆의 ‘몇 명 접속’ 이 눌려 꺾이지 않게) */
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-width: 0;
   margin-right: auto;
   padding-left: 2vw;
   border-left: 1px solid var(--line);
+  overflow-wrap: anywhere;
 }
 .sc-count {
+  flex: none;
+  max-width: 45%;
+  text-align: right;
+  word-break: keep-all;
   color: var(--mute);
   font-variant-numeric: tabular-nums;
 }

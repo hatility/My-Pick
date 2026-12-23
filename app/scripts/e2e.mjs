@@ -5,6 +5,7 @@
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
+import { e2eMore } from './e2e-more.mjs'
 
 const base = process.argv[2] || 'http://localhost:8082'
 const shots = '../docs/스크린샷'
@@ -14,6 +15,7 @@ assert.ok(ADMIN_PASSWORD, '.env 에 ADMIN_PASSWORD 가 있어야 해요')
 
 const startedAt = Date.now()
 const b = await chromium.launch({ channel: 'chrome' })
+const more = e2eMore(b).then((n) => ({ n }), (e) => ({ e })) // 따로 띄운 서버에서 함께 돌아요
 const problems = []
 async function open(name, options) {
   const ctx = await b.newContext({ locale: 'ko-KR', ...options })
@@ -329,14 +331,18 @@ try {
   await admin.emulateMedia({ media: 'print' })
   await admin.evaluate(() => (document.body.dataset.print = 'results'))
   assert.equal(await admin.getByRole('button', { name: '방 지우기' }).isVisible(), false)
+  const fills = (sel) => admin.locator(sel).first().evaluate((el) => el.getBoundingClientRect().width > innerWidth * 0.9) // 넓은 종이(가로 A4 · A3)에서 왼쪽 메뉴 칸에 좁게 들어가던 일이 있었어요
+  assert.ok(await fills('.item'), '결과 인쇄가 종이 폭을 다 못 써요')
   await admin.screenshot({ path: `${shots}/print-results.png`, fullPage: true })
   await admin.evaluate(() => (document.body.dataset.print = 'minutes'))
   await admin.getByRole('heading', { name: '가을 축제 준비 My Pick 결과 정리' }).waitFor()
   assert.equal(await admin.getByRole('link', { name: '큰 화면 열기' }).isVisible(), false)
   const proof = (await admin.locator('.minutes').getByText(/결과 확인 코드: [A-Z2-9]{4}-/).first().innerText()).split(': ')[1].trim()
+  assert.ok(await fills('.minutes'), '결과 정리 인쇄가 종이 폭을 다 못 써요')
+  assert.equal(await admin.locator('.ad-foot').isVisible(), false) // 바닥글 한 줄 때문에 한 장이 더 나오지 않게
   await admin.screenshot({ path: `${shots}/print-minutes.png`, fullPage: true })
   await admin.emulateMedia({ media: 'screen' })
-  ok('결과 내려받기 주소 · 인쇄하면 버튼 없이 결과만 · 결과 정리 인쇄')
+  ok('결과 내려받기 주소 · 인쇄하면 버튼 없이 결과만 · 결과 정리 인쇄 (넓은 종이에서도 폭을 다 써요)')
 
   // ── 결과 확인 코드 ──
   await screen.getByText(/결과 확인 코드/).first().waitFor()
@@ -396,6 +402,7 @@ try {
   await admin.emulateMedia({ media: 'print' })
   await admin.evaluate(() => (document.body.dataset.print = 'codes'))
   assert.equal(await admin.getByRole('heading', { name: '운영진 뽑기 (코드)' }).isVisible(), false)
+  assert.ok(await fills('.codes'), '입장 코드 인쇄가 종이 폭을 다 못 써요')
   await admin.screenshot({ path: `${shots}/print-codes.png`, fullPage: true })
   await admin.emulateMedia({ media: 'screen' })
   await tab(admin, '설정')
@@ -557,11 +564,14 @@ try {
   const real = problems.filter((p) => !/Failed to load resource.*(401|403|404)|ERR_INCOMPLETE_CHUNKED|net::ERR/.test(p))
   assert.deepEqual(real, [])
   ok('콘솔 오류 · 보안 정책 위반 · 옆으로 넘침 없음')
-  console.log(`\n✓ 화면 시험 ${n}개를 모두 지나갔어요 (사진: ${shots})`)
+  const beside = await more
+  if (beside.e) throw beside.e
+  console.log(`\n✓ 화면 시험 ${n + beside.n}개를 모두 지나갔어요 (사진: ${shots})`)
 } catch (e) {
   console.error('\n✗ 화면 시험 실패:', e, '\n', problems)
   process.exitCode = 1
 } finally {
+  await more
   await b.close()
   // 중간에 멈췄어도 이 시험이 만든 방 · 관리자는 남기지 않아요
   try {

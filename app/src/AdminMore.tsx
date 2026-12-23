@@ -2,8 +2,8 @@
 import { useEffect, useState } from 'react'
 import { Download, RotateCcw } from 'lucide-react'
 import { ask } from './ui'
-import { api, type RoomState } from './api'
-import { clock, shrink } from './parts'
+import { api, need, type RoomState } from './api'
+import { clock, Loading, shrink } from './parts'
 import { Err, useAct } from './Admin'
 
 const when = (t: number) => new Date(t).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })
@@ -27,7 +27,7 @@ export function OverviewTab({ onOpen, onReports }: { onOpen: (id: number) => voi
     const t = setInterval(load, 5000) // 5초마다 새로 읽어요
     return () => clearInterval(t)
   }, [])
-  if (!d) return null
+  if (!d) return <Loading />
   const s = d.server
   return (
     <>
@@ -84,7 +84,7 @@ export function OverviewTab({ onOpen, onReports }: { onOpen: (id: number) => voi
                 <div>
                   <strong>{x.title}</strong>
                   <span>
-                    {x.room}에서 {when(x.openAt)}에 저절로 열려요
+                    {x.room} 방, {x.openAt > Date.now() ? `${when(x.openAt)}에 저절로 열려요` : '여는 때가 지나, 앞 주제가 마감되고 최소 참여 인원이 모이기를 기다려요'}
                   </span>
                 </div>
                 <button className="btn btn-small" onClick={() => onOpen(x.roomId)}>
@@ -162,15 +162,15 @@ type Day = { day: string; rooms: number; voters: number; items: number; votes: n
 export function StatsTab() {
   const [days, setDays] = useState<Day[] | null>(null)
   useEffect(() => {
-    api<{ days: Day[] }>('/api/admin/stats').then((d) => setDays(d.days), () => setDays([]))
+    need<{ days: Day[] }>('/api/admin/stats').then((d) => setDays(d.days), () => {})
   }, [])
-  if (!days) return null
+  if (!days) return <Loading />
   const sum = (list: Day[], k: keyof Omit<Day, 'day'>) => list.reduce((n, d) => n + d[k], 0)
   const rate = (list: Day[]) => (sum(list, 'eligible') ? `${Math.round((sum(list, 'votes') / sum(list, 'eligible')) * 100)}%` : '없음')
   // 최근 30일을 빈 날까지 채워서 그려요
   const byDay = new Map(days.map((d) => [d.day, d]))
   const last = Array.from({ length: 30 }, (_, i) => {
-    const day = new Date(Date.now() - (29 - i) * 86_400_000).toISOString().slice(0, 10)
+    const day = new Date(Date.now() - (29 - i) * 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) // 2026-12-22 꼴 (서버도 한국 날짜로 세요)
     return byDay.get(day) ?? { day, rooms: 0, voters: 0, items: 0, votes: 0, eligible: 0 }
   })
   const max = Math.max(1, ...last.map((d) => d.votes))
@@ -187,7 +187,7 @@ export function StatsTab() {
       <div className="ad-head">
         <h1>통계</h1>
       </div>
-      <p className="tip">날마다 합계만 세어 둬요. 방이 지워져도 남고, 누가 무엇을 골랐는지와는 상관없는 숫자예요. 연습 픽은 빼요. 날짜는 세계 표준시 기준이에요.</p>
+      <p className="tip">날마다 합계만 세어 둬요. 방이 지워져도 남고, 누가 무엇을 골랐는지와는 상관없는 숫자예요. 연습 픽은 빼요. 날짜는 한국 시각으로 세요.</p>
       <ul className="tiles">
         <li className="tile">
           <strong>{sum(days, 'rooms')}</strong>만든 방
@@ -296,7 +296,7 @@ export function MyPassword({ top }: { top: boolean }) {
             <button className="btn btn-primary" disabled={busy}>
               비밀번호 바꾸기
             </button>
-            {done && <span role="status">바꿨어요.</span>}
+            {done && <span role="status">바꿨어요. 다른 기기에 로그인해 둔 것은 모두 풀렸어요.</span>}
           </div>
         </form>
       )}
@@ -312,11 +312,11 @@ export function Backups({ top }: { top: boolean }) {
   const load = () => api<{ keepDays: number; files: Backup[] }>('/api/admin/backups').then(setData)
   const { act, error, busy } = useAct(load)
   useEffect(() => {
-    load().catch(() => {})
+    need<{ keepDays: number; files: Backup[] }>('/api/admin/backups').then(setData, () => {})
   }, [])
   if (!data) return null
   const restore = async (f: Backup) => {
-    if (!(await ask(`${f.name} 때로 되돌릴까요?\n그 뒤에 만든 방 · 주제 · 결과 · 기록 · 설정이 모두 사라지고, 그 결과의 확인 코드도 더는 확인할 수 없어요. 지금 상태는 백업 폴더에 따로 남겨 두지만, 서버가 잠깐 꺼졌다 켜져요.`, { ok: '되돌리기', danger: true }))) return
+    if (!(await ask(`${f.name} 때로 되돌릴까요?\n그 뒤에 만든 방 · 주제 · 결과 · 기록 · 설정이 모두 사라지고, 그 결과의 확인 코드도 더는 확인할 수 없어요. 지금 상태는 백업 폴더에 따로 남겨 두지만${data.keepDays ? `(${data.keepDays}일 동안)` : ''}, 서버가 잠깐 꺼졌다 켜져요.`, { ok: '되돌리기', danger: true }))) return
     api(`/api/admin/backups/${f.name}/restore`, 'POST').then(
       () => {
         setNote('되돌리는 중이에요. 10초 뒤에 다시 열어요.')
